@@ -6,7 +6,12 @@ plugins {
 
 android {
     namespace = "app.intake"
-    compileSdk = 37
+    compileSdk {
+        // Compose BOM 2026.11.01 needs API 37.1.
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "app.intake.manager"
