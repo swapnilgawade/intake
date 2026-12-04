@@ -29,7 +29,7 @@ dependencyResolutionManagement {
 rootProject.name = "IntakeManager"
 
 include(":core")
-// Pass -PcoreOnly to build and test just the pure-Kotlin core (no Android SDK needed).
+// Pass -PcoreOnly to skip the :app module (the root build still resolves the Android plugin).
 if (!providers.gradleProperty("coreOnly").isPresent) {
     include(":app")
 }

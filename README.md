@@ -41,7 +41,7 @@ targets engine reads body fat from the watch.
 2. Enable developer options and USB or wireless debugging on the Fold7, then Run.
 
 Command line: `./gradlew :core:test :app:assembleDebug`.
-Core only, without the Android SDK: `./gradlew -PcoreOnly :core:test`.
+Core tests only: `./gradlew -PcoreOnly :core:test`.
 
 Every push to `main` builds a debug APK in GitHub Actions (Actions tab, "intake-debug-apk").
 
