@@ -1,0 +1,109 @@
+package app.intake.ui
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.intake.IntakeApplication
+import app.intake.ui.log.AddFoodScreen
+import app.intake.ui.meds.MedicinesScreen
+import app.intake.ui.theme.IntakeTheme
+import app.intake.ui.today.TodayScreen
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val app = application as IntakeApplication
+        setContent {
+            IntakeTheme {
+                val seeded by app.seeded.collectAsStateWithLifecycle()
+                if (seeded) IntakeAppUi() else Loading()
+            }
+        }
+    }
+}
+
+private enum class Tab(val label: String, val glyph: String) { TODAY("Today", "🍽"), MEDICINES("Medicines", "💊") }
+
+@Composable
+private fun Loading() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator()
+    }
+}
+
+/**
+ * Bottom bar on the Fold7 cover screen; navigation rail and two-pane Today when unfolded
+ * (600 dp or wider).
+ */
+@Composable
+private fun IntakeAppUi() {
+    var tab by rememberSaveable { mutableStateOf(Tab.TODAY) }
+    var addingFood by rememberSaveable { mutableStateOf(false) }
+
+    if (addingFood) {
+        BackHandler { addingFood = false }
+        AddFoodScreen(onDone = { addingFood = false })
+        return
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 600.dp
+        Scaffold(
+            bottomBar = {
+                if (!wide) NavigationBar {
+                    Tab.entries.forEach { t ->
+                        NavigationBarItem(
+                            selected = tab == t,
+                            onClick = { tab = t },
+                            icon = { Text(t.glyph) },
+                            label = { Text(t.label) },
+                        )
+                    }
+                }
+            },
+        ) { padding ->
+            Row(Modifier.padding(padding).fillMaxSize()) {
+                if (wide) NavigationRail {
+                    Tab.entries.forEach { t ->
+                        NavigationRailItem(
+                            selected = tab == t,
+                            onClick = { tab = t },
+                            icon = { Text(t.glyph) },
+                            label = { Text(t.label) },
+                        )
+                    }
+                }
+                Box(Modifier.weight(1f)) {
+                    when (tab) {
+                        Tab.TODAY -> TodayScreen(twoPane = wide, onAddFood = { addingFood = true })
+                        Tab.MEDICINES -> MedicinesScreen()
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,213 @@
+package app.intake.data
+
+import androidx.room.withTransaction
+import app.intake.core.FoodSearch
+import app.intake.core.ItemKind
+import app.intake.core.LocalDay
+import app.intake.core.MealSlot
+import app.intake.core.Nutrient
+import app.intake.core.NutrientTotals
+import app.intake.core.Portion
+import app.intake.core.SpacingChecker
+import app.intake.core.SpacingRule
+import app.intake.core.SpacingTarget
+import app.intake.core.TimedItem
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+
+data class TimelineEntry(val row: EntryRow, val totals: NutrientTotals)
+
+data class DayLog(val date: LocalDate, val entries: List<TimelineEntry>, val totals: NutrientTotals) {
+    val waterMl: Double get() = totals[Nutrient.WATER] ?: 0.0
+}
+
+data class DoseItem(
+    val schedule: MedicationScheduleEntity,
+    val item: ItemEntity,
+    val scheduledAt: Long,
+    val time: LocalTime,
+    val event: DoseEventEntity?,
+)
+
+class IntakeRepository(private val db: IntakeDatabase, private val zone: ZoneId = LocalDay.DEFAULT_ZONE) {
+    private val items = db.items()
+    private val intake = db.intake()
+    private val meds = db.medication()
+
+    // ---- Catalogue -------------------------------------------------------------------
+
+    fun loggableItems(): Flow<List<ItemEntity>> = items.loggable()
+
+    fun recentItems(): Flow<List<ItemEntity>> = items.recent()
+
+    fun search(query: String, all: List<ItemEntity>, limit: Int = 50): List<ItemEntity> =
+        FoodSearch.rank(query, all, { it.name }, { it.aliasList() }).take(limit)
+
+    suspend fun item(id: Long): ItemEntity? = items.get(id)
+
+    suspend fun portions(itemId: Long): List<PortionUnitEntity> = items.portions(itemId)
+
+    suspend fun nutrientsPer100g(itemId: Long): Map<Nutrient, Double> =
+        items.nutrients(itemId).mapNotNull { v -> Nutrient.fromCode(v.nutrientCode)?.let { it to v.amountPer100g } }.toMap()
+
+    suspend fun findByName(kind: ItemKind, name: String): ItemEntity? = items.findByName(kind.name, name)
+
+    suspend fun findBySourceRef(source: String, ref: String): ItemEntity? = items.findBySourceRef(source, ref)
+
+    // ---- Timeline --------------------------------------------------------------------
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun day(date: LocalDate): Flow<DayLog> {
+        val bounds = LocalDay.boundsMillis(date, zone)
+        return intake.between(bounds.first, bounds.last + 1).map { rows ->
+            val nutrientsByItem = items.nutrientsFor(rows.map { it.itemId }.distinct())
+                .groupBy { it.itemId }
+                .mapValues { (_, vs) ->
+                    vs.mapNotNull { v -> Nutrient.fromCode(v.nutrientCode)?.let { it to v.amountPer100g } }.toMap()
+                }
+            val entries = rows.map { row ->
+                // Medicines without a nutrient profile add nothing, rather than counting as unknown.
+                val per100 = nutrientsByItem[row.itemId]
+                val totals = if (per100 == null && row.kind == ItemKind.MEDICINE) NutrientTotals.EMPTY
+                else NutrientTotals.forGrams(per100 ?: emptyMap(), row.gramsResolved)
+                TimelineEntry(row, totals)
+            }
+            DayLog(date, entries, NutrientTotals.sum(entries.map { it.totals }))
+        }
+    }
+
+    suspend fun log(
+        itemId: Long,
+        quantity: Double,
+        portion: Portion,
+        consumedAt: Long,
+        slot: MealSlot,
+        method: InputMethod,
+    ): Long = intake.insert(
+        IntakeEntryEntity(
+            itemId = itemId,
+            quantity = quantity,
+            unit = portion.unit,
+            unitLabel = portion.label,
+            gramsResolved = portion.grams(quantity),
+            consumedAt = consumedAt,
+            zoneId = zone.id,
+            mealSlot = slot,
+            inputMethod = method,
+        )
+    )
+
+    suspend fun entry(id: Long): IntakeEntryEntity? = intake.get(id)
+
+    suspend fun deleteEntry(id: Long) = intake.delete(id)
+
+    /** Puts back an entry removed with [deleteEntry], for the undo snackbar. */
+    suspend fun restoreEntry(entry: IntakeEntryEntity) {
+        intake.insert(entry)
+    }
+
+    // ---- Spacing rules ---------------------------------------------------------------
+
+    /** Messages for any spacing rule that logging [itemId] at [atMillis] would break. */
+    suspend fun spacingWarnings(itemId: Long, atMillis: Long): List<String> {
+        val item = items.get(itemId) ?: return emptyList()
+        val rules = meds.spacingRules().map {
+            SpacingRule(
+                subjectItemId = it.subjectItemId,
+                target = it.targetItemId?.let { id -> SpacingTarget.Item(id) } ?: SpacingTarget.AnyFood,
+                minMinutes = it.minMinutes,
+                onlyAfter = it.onlyAfter,
+                reason = it.reason,
+            )
+        }
+        if (rules.isEmpty()) return emptyList()
+        val window = 24L * 60 * 60 * 1000
+        val others = intake.betweenOnce(atMillis - window, atMillis + window).map {
+            TimedItem(it.itemId, it.kind, it.isPlainWater, it.consumedAt, it.name)
+        }
+        val proposed = TimedItem(item.id, item.kind, item.isPlainWater, atMillis, item.name)
+        return SpacingChecker.check(proposed, others, rules).map { it.message }.distinct()
+    }
+
+    // ---- Medicines -------------------------------------------------------------------
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun doses(date: LocalDate): Flow<List<DoseItem>> {
+        val bounds = LocalDay.boundsMillis(date, zone)
+        val dayBit = 1 shl (date.dayOfWeek.value - 1)
+        return meds.activeSchedules().flatMapLatest { schedules ->
+            meds.eventsBetween(bounds.first, bounds.last + 1).map { events ->
+                schedules.filter { it.daysMask and dayBit != 0 }.flatMap { s ->
+                    val item = items.get(s.itemId) ?: return@flatMap emptyList<DoseItem>()
+                    s.times.split(',').filter { it.isNotBlank() }.map { t ->
+                        val time = LocalTime.parse(t.trim())
+                        val at = date.atTime(time).atZone(zone).toInstant().toEpochMilli()
+                        DoseItem(s, item, at, time, events.firstOrNull { it.scheduleId == s.id && it.scheduledAt == at })
+                    }
+                }.sortedWith(compareBy({ it.scheduledAt }, { it.item.name }))
+            }
+        }
+    }
+
+    /**
+     * Records a dose as taken: adds it to the timeline and counts down the pill count.
+     * Returns any spacing warnings so the screen can show them.
+     */
+    suspend fun markTaken(dose: DoseItem, takenAt: Long): List<String> {
+        val warnings = spacingWarnings(dose.item.id, takenAt)
+        db.withTransaction {
+            val portion = items.portions(dose.item.id).firstOrNull()
+                ?.let { Portion(it.unit, it.gramsPerUnit, it.label) }
+                ?: Portion(dose.schedule.form, 100.0)
+            val entryId = log(dose.item.id, dose.schedule.dose, portion, takenAt, MealSlot.OTHER, InputMethod.REMINDER)
+            meds.upsertEvent(
+                DoseEventEntity(
+                    id = dose.event?.id ?: 0,
+                    scheduleId = dose.schedule.id,
+                    scheduledAt = dose.scheduledAt,
+                    status = DoseStatus.TAKEN,
+                    takenAt = takenAt,
+                    intakeEntryId = entryId,
+                )
+            )
+            dose.schedule.pillCount?.let { count ->
+                meds.updateSchedule(dose.schedule.copy(pillCount = (count - dose.schedule.dose.toInt()).coerceAtLeast(0)))
+            }
+        }
+        return warnings
+    }
+
+    suspend fun markSkipped(dose: DoseItem) {
+        meds.upsertEvent(
+            DoseEventEntity(
+                id = dose.event?.id ?: 0,
+                scheduleId = dose.schedule.id,
+                scheduledAt = dose.scheduledAt,
+                status = DoseStatus.SKIPPED,
+            )
+        )
+    }
+
+    /** Reverts a dose to "due", removing its timeline entry and restoring the pill count. */
+    suspend fun undoDose(dose: DoseItem) {
+        val event = dose.event ?: return
+        db.withTransaction {
+            event.intakeEntryId?.let { intake.delete(it) }
+            meds.deleteEvent(event.id)
+            if (event.status == DoseStatus.TAKEN) {
+                val current = meds.schedule(dose.schedule.id)
+                current?.pillCount?.let { meds.updateSchedule(current.copy(pillCount = it + current.dose.toInt())) }
+            }
+        }
+    }
+
+    suspend fun setPillCount(scheduleId: Long, count: Int?) {
+        val s = meds.schedule(scheduleId) ?: return
+        meds.updateSchedule(s.copy(pillCount = count))
+    }
+}

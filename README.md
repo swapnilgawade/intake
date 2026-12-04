@@ -1,0 +1,58 @@
+# Intake Manager
+
+A personal Android app to log food, drinks and medicine in one timeline, turn it into
+calories and nutrients, and compare the day against targets. Built for a Galaxy Z Fold7
+and Galaxy Watch7. See the product spec for the full plan.
+
+## Milestone 1 (this version)
+
+- Kotlin + Jetpack Compose (Material 3), Room database, no server.
+- **Indian food catalogue:** 1,014 cooked dishes from the Indian Nutrient Databank
+  (INDB), bundled in `app/src/main/assets/seed/foods.json` and loaded on first launch.
+  Search matches English and Hindi names ("machli", "dhuli moong").
+- **Manual logging:** search or recents, quantity in katori / roti / glass / serving /
+  grams, meal slot, time (back-dating allowed), delete with undo.
+- **Quick add:** water (250 ml glass), chai, coffee.
+- **Today dashboard:** calories front and centre, protein, fibre, sodium (2,000 mg cap,
+  1,500 mg aim), water. Unknown nutrient values are shown as unknown (≈), never zero.
+- **Medicines:** Thyronorm 8 AM (empty stomach), Telma 40 and multivitamin 10 AM (after
+  food), with Taken / Skip / Undo and optional pill counts.
+- **Spacing rule:** logging food or tea within 30 minutes after Thyronorm shows a warning.
+  Water is fine.
+- **Potassium guard:** because Telma 40 (telmisartan) can raise potassium, `PotassiumGuard`
+  blocks potassium supplements and low-sodium salt substitutes from any future suggestion.
+- **Fold7 layout:** two panes (timeline beside dashboard) at 600 dp and wider; single
+  column on the cover screen.
+
+Targets are provisional (1,980 kcal, 133 g protein, the spec's middle case) until the
+targets engine reads body fat from the watch.
+
+## Project layout
+
+| Module | What it holds |
+|---|---|
+| `core` | Pure Kotlin, no Android: nutrients, portions, totals, meal slots, spacing rules, potassium guard, seed parser, food search. Unit tested. |
+| `app` | Android app: Room entities and DAOs, seed loader, repository, Compose screens. |
+| `tools/build_indb_seed.py` | Regenerates the food catalogue from INDB's `INDB.xlsx`. |
+
+## Build and run
+
+1. Open the folder in Android Studio (latest stable), let Gradle sync.
+2. Enable developer options and USB or wireless debugging on the Fold7, then Run.
+
+Command line: `./gradlew :core:test :app:assembleDebug`.
+Core only, without the Android SDK: `./gradlew -PcoreOnly :core:test`.
+
+Every push to `main` builds a debug APK in GitHub Actions (Actions tab, "intake-debug-apk").
+
+## Data and attribution
+
+Food data: Indian Nutrient Databank (INDB), Vignesh et al., *Current Developments in
+Nutrition* (2024), built on ICMR-NIN IFCT 2017, from
+https://github.com/lindsayjaacks/Indian-Nutrient-Databank-INDB-. INDB has no vitamin B12
+or water values, so those show as unknown for dishes.
+
+## Not medical advice
+
+Targets are estimates. Medicine reminders record what is taken; they never replace a
+doctor's instructions, and the app never suggests starting, stopping or changing a dose.

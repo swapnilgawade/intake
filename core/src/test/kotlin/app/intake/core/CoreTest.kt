@@ -1,0 +1,196 @@
+package app.intake.core
+
+import java.io.File
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class NutrientTotalsTest {
+    @Test
+    fun scalesPer100gByGrams() {
+        val t = NutrientTotals.forGrams(mapOf(Nutrient.ENERGY to 200.0, Nutrient.PROTEIN to 10.0), 150.0)
+        assertEquals(300.0, t[Nutrient.ENERGY]!!, 1e-9)
+        assertEquals(15.0, t[Nutrient.PROTEIN]!!, 1e-9)
+    }
+
+    @Test
+    fun missingValuesStayUnknownNotZero() {
+        val a = NutrientTotals.forGrams(mapOf(Nutrient.ENERGY to 100.0, Nutrient.VITAMIN_B12 to 1.0), 100.0)
+        val b = NutrientTotals.forGrams(mapOf(Nutrient.ENERGY to 50.0), 100.0)
+        val day = a + b
+        assertEquals(150.0, day[Nutrient.ENERGY]!!, 1e-9)
+        assertEquals(1.0, day[Nutrient.VITAMIN_B12]!!, 1e-9)
+        assertTrue(day.isPartial(Nutrient.VITAMIN_B12))
+        assertFalse(day.isPartial(Nutrient.ENERGY))
+        assertNull(NutrientTotals.forGrams(emptyMap(), 100.0)[Nutrient.SODIUM])
+    }
+}
+
+class PortionTest {
+    @Test
+    fun resolvesGrams() {
+        assertEquals(300.0, Portion(PortionUnit.KATORI, 150.0).grams(2.0), 1e-9)
+        assertEquals(20.0, Portion(PortionUnit.ROTI, 40.0).grams(0.5), 1e-9)
+    }
+
+    @Test
+    fun formatsQuantities() {
+        assertEquals("2", formatQuantity(2.0))
+        assertEquals("1.5", formatQuantity(1.5))
+        assertEquals("0.25", formatQuantity(0.25))
+    }
+}
+
+class MealSlotTest {
+    @Test
+    fun defaultsByTime() {
+        assertEquals(MealSlot.BREAKFAST, MealSlot.forTime(LocalTime.of(8, 45)))
+        assertEquals(MealSlot.LUNCH, MealSlot.forTime(LocalTime.of(13, 30)))
+        assertEquals(MealSlot.SNACKS, MealSlot.forTime(LocalTime.of(17, 0)))
+        assertEquals(MealSlot.DINNER, MealSlot.forTime(LocalTime.of(21, 0)))
+    }
+}
+
+class LocalDayTest {
+    @Test
+    fun dayFollowsIndianTime() {
+        val bounds = LocalDay.boundsMillis(LocalDate.of(2026, 12, 4), ZoneId.of("Asia/Kolkata"))
+        // 4 Dec 00:00 IST is 3 Dec 18:30 UTC.
+        assertEquals(java.time.Instant.parse("2026-12-03T18:30:00Z").toEpochMilli(), bounds.first)
+        assertEquals(24L * 3600 * 1000, bounds.last - bounds.first + 1)
+    }
+}
+
+class SpacingTest {
+    private val thyronormId = 1L
+    private val rules = DefaultRoutine.spacingRules(thyronormId)
+    private val min = 60_000L
+    private val thyronorm = TimedItem(thyronormId, ItemKind.MEDICINE, false, 0, "Thyronorm")
+
+    private fun food(atMin: Long, name: String = "Poha", water: Boolean = false, kind: ItemKind = ItemKind.FOOD) =
+        TimedItem(99, kind, water, atMin * min, name)
+
+    @Test
+    fun breakfastTwentyMinutesAfterThyronormWarns() {
+        val w = SpacingChecker.check(food(20), listOf(thyronorm), rules)
+        assertEquals(1, w.size)
+        assertEquals(20, w[0].minutesApart)
+    }
+
+    @Test
+    fun teaCountsAsFoodButWaterDoesNot() {
+        assertEquals(1, SpacingChecker.check(food(10, "Chai", kind = ItemKind.DRINK), listOf(thyronorm), rules).size)
+        assertTrue(SpacingChecker.check(food(10, "Water", water = true, kind = ItemKind.DRINK), listOf(thyronorm), rules).isEmpty())
+    }
+
+    @Test
+    fun thirtyMinutesOrMoreIsFine() {
+        assertTrue(SpacingChecker.check(food(30), listOf(thyronorm), rules).isEmpty())
+        assertTrue(SpacingChecker.check(food(45), listOf(thyronorm), rules).isEmpty())
+    }
+
+    @Test
+    fun foodBeforeThyronormIsNotThisRule() {
+        assertTrue(SpacingChecker.check(food(-10), listOf(thyronorm), rules).isEmpty())
+    }
+
+    @Test
+    fun loggingThyronormLateAfterFoodWarnsToo() {
+        // Breakfast at 8:20 already logged, then Thyronorm back-dated to 8:00.
+        val w = SpacingChecker.check(thyronorm, listOf(food(20)), rules)
+        assertEquals(1, w.size)
+        assertEquals("Poha", w[0].conflictWith.name)
+    }
+}
+
+class PotassiumGuardTest {
+    @Test
+    fun blocksPotassiumSaltsAndSupplements() {
+        assertTrue(PotassiumGuard.isBlocked("Tata Lite Salt"))
+        assertTrue(PotassiumGuard.isBlocked("Low sodium salt"))
+        assertTrue(PotassiumGuard.isBlocked("Potassium chloride powder"))
+        assertTrue(PotassiumGuard.isBlocked("Seasoning", aliases = listOf("salt substitute")))
+    }
+
+    @Test
+    fun allowsOrdinaryFoods() {
+        assertFalse(PotassiumGuard.isBlocked("Banana"))
+        assertFalse(PotassiumGuard.isBlocked("Washed moong dal"))
+        assertFalse(PotassiumGuard.isBlocked("Lassi"))
+    }
+
+    @Test
+    fun filterOnlyAppliesWhenGuardActive() {
+        val foods = listOf("Lite salt", "Curd")
+        assertEquals(listOf("Curd"), PotassiumGuard.filter(foods, guardActive = true) { it })
+        assertEquals(foods, PotassiumGuard.filter(foods, guardActive = false) { it })
+    }
+
+    @Test
+    fun telmaIsMarkedPotassiumRaising() {
+        assertTrue(DefaultRoutine.TELMA_40.raisesPotassium)
+    }
+}
+
+class FoodSearchTest {
+    @Test
+    fun matchesAliasesAndRanksPrefixFirst() {
+        val foods = listOf(
+            "Fish curry" to listOf("Machli curry"),
+            "Fried fish" to listOf("Tali hui machli"),
+            "Chicken curry" to emptyList(),
+        )
+        val r = FoodSearch.rank("machli", foods, { it.first }, { it.second })
+        assertEquals(listOf("Fish curry", "Fried fish"), r.map { it.first })
+        assertEquals("Fish curry", FoodSearch.rank("fish cur", foods, { it.first }, { it.second }).first().first)
+        assertTrue(FoodSearch.rank("xyz", foods, { it.first }, { it.second }).isEmpty())
+    }
+}
+
+class SeedFileTest {
+    private val seed by lazy {
+        val f = listOf("../app/src/main/assets/seed/foods.json", "app/src/main/assets/seed/foods.json")
+            .map(::File).first { it.exists() }
+        SeedParser.parse(f.readText())
+    }
+
+    @Test
+    fun bundledSeedParsesWithIndianStaples() {
+        assertEquals(1014, seed.foods.size)
+        val names = seed.foods.map { it.name }.toSet()
+        listOf("Chapati", "Boiled rice", "Hot tea", "Fish curry", "Washed moong dal").forEach {
+            assertTrue(it in names, "missing $it")
+        }
+        assertTrue(seed.foods.map { it.code }.toSet().size == seed.foods.size, "codes must be unique")
+    }
+
+    @Test
+    fun everyFoodHasEnergyAndAPortion() {
+        seed.foods.forEach { f ->
+            assertTrue(f.nutrients().containsKey(Nutrient.ENERGY), "${f.name} has no energy")
+            assertTrue(f.toPortions().isNotEmpty(), "${f.name} has no portion")
+        }
+    }
+
+    @Test
+    fun chapatiPortionIsRoti() {
+        val roti = seed.foods.first { it.name == "Chapati" }.toPortions().first()
+        assertEquals(PortionUnit.ROTI, roti.unit)
+        assertTrue(roti.gramsPerUnit in 25.0..60.0, "roti weighs ${roti.gramsPerUnit} g")
+    }
+}
+
+class ProvisionalTargetsTest {
+    @Test
+    fun matchesSpecMiddleCase() {
+        assertEquals(1980.0, ProvisionalTargets.ENERGY.amount)
+        assertEquals(133.0, ProvisionalTargets.PROTEIN.amount)
+        assertEquals(3570.0, ProvisionalTargets.WATER.amount, 1e-9)
+        assertEquals(1500.0, ProvisionalTargets.SODIUM.aim)
+    }
+}

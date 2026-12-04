@@ -1,0 +1,246 @@
+package app.intake.ui.today
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import app.intake.core.LocalDay
+import app.intake.core.MealSlot
+import app.intake.core.Nutrient
+import app.intake.core.NutrientTotals
+import app.intake.core.ProvisionalTargets
+import app.intake.data.DayLog
+import app.intake.data.TimelineEntry
+import app.intake.ui.formatNutrient
+import app.intake.ui.formatQty
+import app.intake.ui.formatTime
+import app.intake.ui.theme.StatusColors
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
+
+@Composable
+fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, vm: TodayViewModel = viewModel(factory = TodayViewModel.Factory)) {
+    val day by vm.day.collectAsStateWithLifecycle()
+    val date by vm.date.collectAsStateWithLifecycle()
+    val lastDeleted by vm.lastDeleted.collectAsStateWithLifecycle()
+    val warnings by vm.warnings.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(lastDeleted) {
+        if (lastDeleted != null) {
+            val result = snackbar.showSnackbar("Entry deleted", actionLabel = "Undo", duration = SnackbarDuration.Short)
+            if (result == SnackbarResult.ActionPerformed) vm.undoDelete() else vm.clearUndo()
+        }
+    }
+
+    if (warnings.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = vm::clearWarnings,
+            confirmButton = { TextButton(onClick = vm::clearWarnings) { Text("OK") } },
+            title = { Text("Logged, with a heads-up") },
+            text = { Text(warnings.joinToString("\n\n")) },
+        )
+    }
+
+    Scaffold(
+        // The outer scaffold in MainActivity already handles system bar insets.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbar) },
+        floatingActionButton = { ExtendedFloatingActionButton(onClick = onAddFood) { Text("Log food or drink") } },
+    ) { padding ->
+        val log = day
+        if (log == null) {
+            Box(Modifier.padding(padding).fillMaxSize())
+            return@Scaffold
+        }
+        if (twoPane) {
+            Row(Modifier.padding(padding).fillMaxSize()) {
+                Timeline(log, vm, Modifier.weight(1f), header = { DayHeader(date, vm) })
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    Dashboard(log.totals)
+                    Spacer(Modifier.height(12.dp))
+                    QuickAddRow(vm)
+                }
+            }
+        } else {
+            Timeline(log, vm, Modifier.padding(padding).fillMaxSize(), header = {
+                DayHeader(date, vm)
+                Dashboard(log.totals)
+                Spacer(Modifier.height(8.dp))
+                QuickAddRow(vm)
+            })
+        }
+    }
+}
+
+private val dayFormat = DateTimeFormatter.ofPattern("EEE, d MMM")
+
+@Composable
+private fun DayHeader(date: LocalDate, vm: TodayViewModel) {
+    val today = LocalDate.now(LocalDay.DEFAULT_ZONE)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { vm.shiftDay(-1) }) { Text("‹") }
+        Text(
+            if (date == today) "Today" else date.format(dayFormat),
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.weight(1f),
+        )
+        if (date < today) TextButton(onClick = { vm.shiftDay(1) }) { Text("›") }
+    }
+}
+
+@Composable
+private fun Dashboard(totals: NutrientTotals) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            // Calories front and centre.
+            val eaten = totals[Nutrient.ENERGY] ?: 0.0
+            val target = ProvisionalTargets.ENERGY.amount
+            val remaining = (target - eaten).roundToInt()
+            Text("${eaten.roundToInt()} kcal", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (remaining >= 0) "$remaining kcal left of ${target.roundToInt()}" else "${-remaining} kcal over ${target.roundToInt()}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(8.dp))
+            Bar((eaten / target).toFloat(), over = eaten > target)
+            Spacer(Modifier.height(12.dp))
+            NutrientLine("Protein", totals, ProvisionalTargets.PROTEIN)
+            NutrientLine("Fibre", totals, ProvisionalTargets.FIBRE)
+            NutrientLine("Sodium", totals, ProvisionalTargets.SODIUM)
+            NutrientLine("Water", totals, ProvisionalTargets.WATER)
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("Carbs ${formatNutrient(totals, Nutrient.CARBS)} g", style = MaterialTheme.typography.bodySmall)
+                Text("Fat ${formatNutrient(totals, Nutrient.FAT)} g", style = MaterialTheme.typography.bodySmall)
+                Text("Potassium ${formatNutrient(totals, Nutrient.POTASSIUM)} mg", style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Targets are provisional until body fat syncs from your watch. ≈ means some foods had no value.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NutrientLine(label: String, totals: NutrientTotals, target: ProvisionalTargets.Target) {
+    val p = ProvisionalTargets.progress(totals, target)
+    val color = when {
+        !target.isLimit -> if (p >= 1.0) StatusColors.ok else MaterialTheme.colorScheme.primary
+        p > 1.0 -> StatusColors.over
+        target.aim != null && (totals[target.nutrient] ?: 0.0) > target.aim -> StatusColors.warn
+        else -> StatusColors.ok
+    }
+    Column(Modifier.padding(vertical = 4.dp)) {
+        Row {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "${formatNutrient(totals, target.nutrient)} / ${target.amount.roundToInt()} ${target.nutrient.unit}" +
+                    if (target.isLimit) " max" else "",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        Bar(p.toFloat(), over = target.isLimit && p > 1.0, color = color)
+    }
+}
+
+@Composable
+private fun Bar(progress: Float, over: Boolean, color: Color = MaterialTheme.colorScheme.primary) {
+    LinearProgressIndicator(
+        progress = { progress.coerceIn(0f, 1f) },
+        modifier = Modifier.fillMaxWidth(),
+        color = if (over) StatusColors.over else color,
+    )
+}
+
+@Composable
+private fun QuickAddRow(vm: TodayViewModel) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        QuickAdd.entries.forEach { q -> AssistChip(onClick = { vm.quickAdd(q) }, label = { Text("+ ${q.label}") }) }
+    }
+}
+
+@Composable
+private fun Timeline(log: DayLog, vm: TodayViewModel, modifier: Modifier, header: @Composable () -> Unit) {
+    val bySlot = log.entries.groupBy { it.row.mealSlot }
+    LazyColumn(modifier, contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp)) {
+        item { Column { header() } }
+        if (log.entries.isEmpty()) {
+            item {
+                Text(
+                    "Nothing logged yet. Tap \"Log food or drink\" or a quick-add button.",
+                    Modifier.padding(vertical = 24.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        MealSlot.entries.forEach { slot ->
+            val entries = bySlot[slot].orEmpty()
+            if (entries.isNotEmpty()) {
+                item(key = "slot-$slot") {
+                    val kcal = entries.sumOf { it.totals[Nutrient.ENERGY] ?: 0.0 }.roundToInt()
+                    Row(Modifier.padding(top = 16.dp, bottom = 4.dp)) {
+                        Text(if (slot == MealSlot.OTHER) "Medicines and other" else slot.label,
+                            style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Text("$kcal kcal", style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+                items(entries, key = { it.row.id }) { EntryLine(it, onDelete = { vm.delete(it.row.id) }) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EntryLine(e: TimelineEntry, onDelete: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(e.row.name, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "${formatQty(e.row.quantity, e.row.unitLabel)} · ${formatTime(e.row.consumedAt)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        e.totals[Nutrient.ENERGY]?.let { Text("${it.roundToInt()} kcal", style = MaterialTheme.typography.bodyMedium) }
+        TextButton(onClick = onDelete) { Text("✕") }
+    }
+}
