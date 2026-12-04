@@ -166,7 +166,7 @@ private fun NutrientLine(label: String, totals: NutrientTotals, target: Provisio
     val color = when {
         !target.isLimit -> if (p >= 1.0) StatusColors.ok else MaterialTheme.colorScheme.primary
         p > 1.0 -> StatusColors.over
-        target.aim != null && (totals[target.nutrient] ?: 0.0) > target.aim -> StatusColors.warn
+        target.aim?.let { aim -> (totals[target.nutrient] ?: 0.0) > aim } == true -> StatusColors.warn
         else -> StatusColors.ok
     }
     Column(Modifier.padding(vertical = 4.dp)) {
