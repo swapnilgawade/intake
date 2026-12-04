@@ -6,13 +6,13 @@ plugins {
 
 android {
     namespace = "app.intake"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "app.intake.manager"
         // The Fold7 runs Android 16; Health Connect and the Samsung Health Data SDK need 29+.
         minSdk = 30
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
     }
