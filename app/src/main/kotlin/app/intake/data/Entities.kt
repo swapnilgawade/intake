@@ -94,7 +94,7 @@ data class RecipeIngredientEntity(
     val grams: Double,
 )
 
-enum class InputMethod { SEARCH, RECENT, QUICK_ADD, VOICE, PHOTO, BARCODE, REMINDER }
+enum class InputMethod { SEARCH, RECENT, QUICK_ADD, TEXT, VOICE, PHOTO, BARCODE, REMINDER }
 
 @Entity(
     tableName = "intake_entry",

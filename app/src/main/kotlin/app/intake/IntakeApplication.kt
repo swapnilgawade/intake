@@ -1,6 +1,7 @@
 package app.intake
 
 import android.app.Application
+import app.intake.data.ApiKeyStore
 import app.intake.data.IntakeDatabase
 import app.intake.data.IntakeRepository
 import app.intake.data.SeedLoader
@@ -15,6 +16,8 @@ import kotlinx.coroutines.launch
 class IntakeApplication : Application() {
     lateinit var repository: IntakeRepository
         private set
+    lateinit var apiKeys: ApiKeyStore
+        private set
 
     private val _seeded = MutableStateFlow(false)
     /** False until the food catalogue and routine are in the database. */
@@ -26,6 +29,7 @@ class IntakeApplication : Application() {
         super.onCreate()
         val db = IntakeDatabase.build(this)
         repository = IntakeRepository(db)
+        apiKeys = ApiKeyStore(this)
         appScope.launch {
             SeedLoader(this@IntakeApplication, db).seedIfNeeded()
             _seeded.value = true

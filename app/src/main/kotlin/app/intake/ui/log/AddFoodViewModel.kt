@@ -6,16 +6,22 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.intake.IntakeApplication
+import app.intake.core.ClaudeMealEstimator
+import app.intake.core.EstimateException
+import app.intake.core.EstimatedItem
 import app.intake.core.LocalDay
+import app.intake.core.MealEstimate
 import app.intake.core.MealSlot
 import app.intake.core.Nutrient
 import app.intake.core.NutrientTotals
 import app.intake.core.Portion
+import app.intake.data.ApiKeyStore
 import app.intake.data.InputMethod
 import app.intake.data.IntakeRepository
 import app.intake.data.ItemEntity
 import java.time.Instant
 import java.time.LocalTime
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,8 +32,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** The item being logged, with everything the quantity sheet needs. */
+/** The item being logged or edited, with everything the quantity sheet needs. */
 data class Draft(
     val item: ItemEntity,
     val portions: List<Portion>,
@@ -37,12 +44,33 @@ data class Draft(
     val slot: MealSlot,
     val consumedAt: Long,
     val warnings: List<String> = emptyList(),
+    /** Set when changing an existing entry instead of logging a new one. */
+    val editingEntryId: Long? = null,
 ) {
     val totals: NutrientTotals get() = NutrientTotals.forGrams(per100g, portion.grams(quantity))
 }
 
+/** Claude's estimate for typed text, waiting for the user to confirm. */
+data class EstimateReview(
+    val text: String,
+    val estimate: MealEstimate,
+    val selected: Set<Int>,
+    val slot: MealSlot,
+    val consumedAt: Long,
+    val warnings: List<String>,
+) {
+    val chosen: List<EstimatedItem> get() = estimate.items.filterIndexed { i, _ -> i in selected }
+    val totals: NutrientTotals get() = NutrientTotals.sum(chosen.map { it.totals() })
+}
+
+sealed interface EstimateState {
+    data object Idle : EstimateState
+    data class Working(val text: String) : EstimateState
+    data class Failed(val message: String) : EstimateState
+}
+
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
-class AddFoodViewModel(private val repo: IntakeRepository) : ViewModel() {
+class AddFoodViewModel(private val repo: IntakeRepository, private val keys: ApiKeyStore) : ViewModel() {
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
@@ -58,9 +86,18 @@ class AddFoodViewModel(private val repo: IntakeRepository) : ViewModel() {
     private val _draft = MutableStateFlow<Draft?>(null)
     val draft: StateFlow<Draft?> = _draft.asStateFlow()
 
+    private val _estimateState = MutableStateFlow<EstimateState>(EstimateState.Idle)
+    val estimateState: StateFlow<EstimateState> = _estimateState.asStateFlow()
+
+    private val _review = MutableStateFlow<EstimateReview?>(null)
+    val review: StateFlow<EstimateReview?> = _review.asStateFlow()
+
     fun setQuery(q: String) {
         _query.value = q
+        if (_estimateState.value is EstimateState.Failed) _estimateState.value = EstimateState.Idle
     }
+
+    // ---- Logging from the catalogue ---------------------------------------------------
 
     fun select(item: ItemEntity) = viewModelScope.launch {
         val portions = repo.portions(item.id).map { Portion(it.unit, it.gramsPerUnit, it.label, it.userCalibrated) }
@@ -78,6 +115,26 @@ class AddFoodViewModel(private val repo: IntakeRepository) : ViewModel() {
         )
     }
 
+    /** Opens an existing entry for editing its quantity, portion, time and meal. */
+    fun startEdit(entryId: Long) = viewModelScope.launch {
+        val entry = repo.entry(entryId) ?: return@launch
+        val item = repo.item(entry.itemId) ?: return@launch
+        var portions = repo.portions(item.id).map { Portion(it.unit, it.gramsPerUnit, it.label, it.userCalibrated) }
+        // Keep the entry's own portion selectable even if the food's units changed since.
+        val current = portions.firstOrNull { it.unit == entry.unit && it.label == entry.unitLabel }
+            ?: Portion(entry.unit, entry.gramsResolved / entry.quantity, entry.unitLabel).also { portions = listOf(it) + portions }
+        _draft.value = Draft(
+            item = item,
+            portions = portions,
+            per100g = repo.nutrientsPer100g(item.id),
+            portion = current,
+            quantity = entry.quantity,
+            slot = entry.mealSlot,
+            consumedAt = entry.consumedAt,
+            editingEntryId = entry.id,
+        )
+    }
+
     fun update(transform: (Draft) -> Draft) {
         _draft.value = _draft.value?.let(transform)
     }
@@ -85,8 +142,7 @@ class AddFoodViewModel(private val repo: IntakeRepository) : ViewModel() {
     /** Changes the time and re-checks spacing rules (Thyronorm's 30 minutes). */
     fun setTime(time: LocalTime) = viewModelScope.launch {
         val d = _draft.value ?: return@launch
-        val date = Instant.ofEpochMilli(d.consumedAt).atZone(LocalDay.DEFAULT_ZONE).toLocalDate()
-        val at = date.atTime(time).atZone(LocalDay.DEFAULT_ZONE).toInstant().toEpochMilli()
+        val at = sameDayAt(d.consumedAt, time)
         _draft.value = d.copy(consumedAt = at, slot = MealSlot.forTime(time), warnings = repo.spacingWarnings(d.item.id, at))
     }
 
@@ -97,21 +153,100 @@ class AddFoodViewModel(private val repo: IntakeRepository) : ViewModel() {
     fun save(onSaved: () -> Unit) = viewModelScope.launch {
         val d = _draft.value ?: return@launch
         if (d.quantity <= 0) return@launch
-        repo.log(
-            itemId = d.item.id,
-            quantity = d.quantity,
-            portion = d.portion,
-            consumedAt = d.consumedAt,
-            slot = d.slot,
-            method = if (_query.value.isBlank()) InputMethod.RECENT else InputMethod.SEARCH,
-        )
+        if (d.editingEntryId != null) {
+            repo.updateEntry(d.editingEntryId, d.quantity, d.portion, d.consumedAt, d.slot)
+        } else {
+            repo.log(
+                itemId = d.item.id,
+                quantity = d.quantity,
+                portion = d.portion,
+                consumedAt = d.consumedAt,
+                slot = d.slot,
+                method = if (_query.value.isBlank()) InputMethod.RECENT else InputMethod.SEARCH,
+            )
+        }
         _draft.value = null
         onSaved()
     }
 
+    // ---- Typed meals estimated by Claude ----------------------------------------------
+
+    val hasApiKey: Boolean get() = keys.hasKey
+
+    fun estimate(text: String) = viewModelScope.launch {
+        if (text.isBlank()) return@launch
+        val key = keys.apiKey
+        if (key.isNullOrBlank()) {
+            _estimateState.value = EstimateState.Failed("Add your Claude API key in Settings first.")
+            return@launch
+        }
+        _estimateState.value = EstimateState.Working(text)
+        try {
+            val estimate = withContext(Dispatchers.IO) {
+                ClaudeMealEstimator(key, keys.baseUrl).use { it.estimate(text) }
+            }
+            val now = System.currentTimeMillis()
+            _review.value = EstimateReview(
+                text = text,
+                estimate = estimate,
+                selected = estimate.items.indices.toSet(),
+                slot = MealSlot.forTime(LocalTime.now(LocalDay.DEFAULT_ZONE)),
+                consumedAt = now,
+                warnings = repo.foodSpacingWarnings(now),
+            )
+            _estimateState.value = EstimateState.Idle
+        } catch (e: EstimateException) {
+            _estimateState.value = EstimateState.Failed(e.message ?: "Estimate failed.")
+        } catch (e: Exception) {
+            _estimateState.value = EstimateState.Failed("Estimate failed: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    fun toggleEstimateItem(index: Int) {
+        _review.value = _review.value?.let { r ->
+            r.copy(selected = if (index in r.selected) r.selected - index else r.selected + index)
+        }
+    }
+
+    fun setReviewSlot(slot: MealSlot) {
+        _review.value = _review.value?.copy(slot = slot)
+    }
+
+    fun setReviewTime(time: LocalTime) = viewModelScope.launch {
+        val r = _review.value ?: return@launch
+        val at = sameDayAt(r.consumedAt, time)
+        _review.value = r.copy(consumedAt = at, slot = MealSlot.forTime(time), warnings = repo.foodSpacingWarnings(at))
+    }
+
+    fun cancelReview() {
+        _review.value = null
+    }
+
+    fun saveReview(onSaved: () -> Unit) = viewModelScope.launch {
+        val r = _review.value ?: return@launch
+        r.chosen.forEach { repo.logEstimate(it, r.consumedAt, r.slot) }
+        _review.value = null
+        onSaved()
+    }
+
+    fun reset() {
+        _query.value = ""
+        _draft.value = null
+        _review.value = null
+        _estimateState.value = EstimateState.Idle
+    }
+
+    private fun sameDayAt(millis: Long, time: LocalTime): Long {
+        val date = Instant.ofEpochMilli(millis).atZone(LocalDay.DEFAULT_ZONE).toLocalDate()
+        return date.atTime(time).atZone(LocalDay.DEFAULT_ZONE).toInstant().toEpochMilli()
+    }
+
     companion object {
         val Factory = viewModelFactory {
-            initializer { AddFoodViewModel((this[APPLICATION_KEY] as IntakeApplication).repository) }
+            initializer {
+                val app = this[APPLICATION_KEY] as IntakeApplication
+                AddFoodViewModel(app.repository, app.apiKeys)
+            }
         }
     }
 }

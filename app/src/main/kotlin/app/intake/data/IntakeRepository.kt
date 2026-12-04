@@ -1,6 +1,8 @@
 package app.intake.data
 
 import androidx.room.withTransaction
+import app.intake.core.DataSource
+import app.intake.core.EstimatedItem
 import app.intake.core.FoodSearch
 import app.intake.core.ItemKind
 import app.intake.core.LocalDay
@@ -8,6 +10,7 @@ import app.intake.core.MealSlot
 import app.intake.core.Nutrient
 import app.intake.core.NutrientTotals
 import app.intake.core.Portion
+import app.intake.core.PortionUnit
 import app.intake.core.SpacingChecker
 import app.intake.core.SpacingRule
 import app.intake.core.SpacingTarget
@@ -104,6 +107,50 @@ class IntakeRepository(private val db: IntakeDatabase, private val zone: ZoneId 
 
     suspend fun entry(id: Long): IntakeEntryEntity? = intake.get(id)
 
+    /** Changes quantity, portion, time or meal of an existing entry. */
+    suspend fun updateEntry(id: Long, quantity: Double, portion: Portion, consumedAt: Long, slot: MealSlot) {
+        val e = intake.get(id) ?: return
+        intake.update(
+            e.copy(
+                quantity = quantity,
+                unit = portion.unit,
+                unitLabel = portion.label,
+                gramsResolved = portion.grams(quantity),
+                consumedAt = consumedAt,
+                mealSlot = slot,
+            )
+        )
+    }
+
+    /**
+     * Saves one of Claude's estimates as a reusable food (marked as an estimate) and logs it.
+     * Later it shows up in search, so the same dish can be logged again without asking Claude.
+     */
+    suspend fun logEstimate(est: EstimatedItem, consumedAt: Long, slot: MealSlot): Long = db.withTransaction {
+        val existing = items.findByName(est.kind.name, est.name)?.takeIf { it.source == DataSource.AI_ESTIMATE }
+        val itemId = existing?.id ?: items.insert(
+            ItemEntity(kind = est.kind, name = est.name, source = DataSource.AI_ESTIMATE)
+        )
+        // A repeat estimate refreshes the stored values with the latest one.
+        items.insertNutrients(est.per100g().map { (n, v) -> NutrientValueEntity(itemId, n.code, v) })
+        val portion = est.portion()
+        if (existing == null) {
+            val base = if (est.kind == ItemKind.DRINK) PortionUnit.ML else PortionUnit.GRAM
+            items.insertPortions(
+                listOfNotNull(
+                    PortionUnitEntity(itemId = itemId, unit = portion.unit, label = portion.label, gramsPerUnit = portion.gramsPerUnit, sortOrder = 0),
+                    if (portion.unit != base) PortionUnitEntity(itemId = itemId, unit = base, label = base.label, gramsPerUnit = 1.0, sortOrder = 1) else null,
+                )
+            )
+        }
+        log(itemId, est.quantity, portion, consumedAt, slot, InputMethod.TEXT)
+    }
+
+    /** Spacing warnings for eating something (any food) at [atMillis], before it has an item id. */
+    suspend fun foodSpacingWarnings(atMillis: Long): List<String> = spacingWarningsFor(
+        TimedItem(itemId = -1, kind = ItemKind.FOOD, isPlainWater = false, atMillis = atMillis, name = "This meal")
+    )
+
     suspend fun deleteEntry(id: Long) = intake.delete(id)
 
     /** Puts back an entry removed with [deleteEntry], for the undo snackbar. */
@@ -116,6 +163,11 @@ class IntakeRepository(private val db: IntakeDatabase, private val zone: ZoneId 
     /** Messages for any spacing rule that logging [itemId] at [atMillis] would break. */
     suspend fun spacingWarnings(itemId: Long, atMillis: Long): List<String> {
         val item = items.get(itemId) ?: return emptyList()
+        return spacingWarningsFor(TimedItem(item.id, item.kind, item.isPlainWater, atMillis, item.name))
+    }
+
+    private suspend fun spacingWarningsFor(proposed: TimedItem): List<String> {
+        val atMillis = proposed.atMillis
         val rules = meds.spacingRules().map {
             SpacingRule(
                 subjectItemId = it.subjectItemId,
@@ -130,7 +182,6 @@ class IntakeRepository(private val db: IntakeDatabase, private val zone: ZoneId 
         val others = intake.betweenOnce(atMillis - window, atMillis + window).map {
             TimedItem(it.itemId, it.kind, it.isPlainWater, it.consumedAt, it.name)
         }
-        val proposed = TimedItem(item.id, item.kind, item.isPlainWater, atMillis, item.name)
         return SpacingChecker.check(proposed, others, rules).map { it.message }.distinct()
     }
 

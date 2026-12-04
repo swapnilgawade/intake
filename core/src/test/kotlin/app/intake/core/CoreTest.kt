@@ -194,3 +194,55 @@ class ProvisionalTargetsTest {
         assertEquals(1500.0, ProvisionalTargets.SODIUM.aim)
     }
 }
+
+class MealEstimateTest {
+    private val sample = """
+        {"items":[
+          {"name":"Roti (Chapati)","kind":"FOOD","quantity":2,"unit":"ROTI","unit_label":"roti","grams":80,
+           "nutrients":{"energy_kcal":240,"protein_g":8,"carb_g":46,"fat_g":3,"fibre_g":6,"sfa_g":0.5,
+           "freesugar_g":0,"sodium_mg":300,"potassium_mg":160,"calcium_mg":20,"iron_mg":2,"water_ml":25}},
+          {"name":"Chicken curry","kind":"FOOD","quantity":1,"unit":"KATORI","unit_label":"katori","grams":150,
+           "nutrients":{"energy_kcal":225,"protein_g":20,"carb_g":6,"fat_g":13,"fibre_g":1,"sfa_g":3,
+           "freesugar_g":2,"sodium_mg":550,"potassium_mg":350,"calcium_mg":30,"iron_mg":1.5,"water_ml":100}},
+          {"name":"Bad","kind":"FOOD","quantity":0,"unit":"PIECE","unit_label":"piece","grams":0,"nutrients":{"energy_kcal":1}}
+        ],"note":"Home-style curry."}
+    """.trimIndent()
+
+    @Test
+    fun parsesAndDropsInvalidItems() {
+        val e = MealEstimateParser.parse(sample)
+        assertEquals(2, e.items.size)
+        assertEquals("Home-style curry.", e.note)
+    }
+
+    @Test
+    fun convertsToPortionAndPer100g() {
+        val roti = MealEstimateParser.parse(sample).items.first()
+        assertEquals(40.0, roti.portion().gramsPerUnit, 1e-9)
+        assertEquals("roti", roti.portion().label)
+        assertEquals(300.0, roti.per100g()[Nutrient.ENERGY]!!, 1e-9)
+        assertEquals(240.0, roti.totals()[Nutrient.ENERGY]!!, 1e-9)
+    }
+
+    @Test
+    fun schemaRequiresEveryEstimatedNutrient() {
+        @Suppress("UNCHECKED_CAST")
+        val item = ((ClaudeMealEstimator.SCHEMA["properties"] as Map<String, Any>)["items"] as Map<String, Any>)["items"] as Map<String, Any>
+        @Suppress("UNCHECKED_CAST")
+        val nutrients = (item["properties"] as Map<String, Any>)["nutrients"] as Map<String, Any>
+        assertEquals(ClaudeMealEstimator.ESTIMATED_NUTRIENTS.map { it.code }, nutrients["required"])
+        assertTrue(Nutrient.ENERGY.code in (nutrients["required"] as List<*>))
+    }
+}
+
+class SchemaJsonTest {
+    @Test
+    fun schemaConvertsToNestedJson() {
+        val schema = com.anthropic.models.beta.messages.BetaJsonOutputFormat.Schema.builder().apply {
+            ClaudeMealEstimator.SCHEMA.forEach { (k, v) -> putAdditionalProperty(k, com.anthropic.core.JsonValue.from(v)) }
+        }.build()
+        val text = com.anthropic.core.jsonMapper().writeValueAsString(schema)
+        assertTrue("\"additionalProperties\":false" in text, text)
+        assertTrue("\"energy_kcal\":{\"type\":\"number\"}" in text, text)
+    }
+}

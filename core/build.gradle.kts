@@ -16,6 +16,7 @@ kotlin {
 
 dependencies {
     implementation(libs.kotlinx.serialization.json)
+    api(libs.anthropic.java)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit)
 }

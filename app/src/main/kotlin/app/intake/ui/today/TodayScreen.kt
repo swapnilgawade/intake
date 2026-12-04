@@ -1,5 +1,6 @@
 package app.intake.ui.today
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,7 +56,7 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 @Composable
-fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, vm: TodayViewModel = viewModel(factory = TodayViewModel.Factory)) {
+fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, onEditEntry: (Long) -> Unit, vm: TodayViewModel = viewModel(factory = TodayViewModel.Factory)) {
     val day by vm.day.collectAsStateWithLifecycle()
     val date by vm.date.collectAsStateWithLifecycle()
     val lastDeleted by vm.lastDeleted.collectAsStateWithLifecycle()
@@ -91,7 +92,7 @@ fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, vm: TodayViewModel = vi
         }
         if (twoPane) {
             Row(Modifier.padding(padding).fillMaxSize()) {
-                Timeline(log, vm, Modifier.weight(1f), header = { DayHeader(date, vm) })
+                Timeline(log, vm, onEditEntry, Modifier.weight(1f), header = { DayHeader(date, vm) })
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
                     Dashboard(log.totals)
                     Spacer(Modifier.height(12.dp))
@@ -99,7 +100,7 @@ fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, vm: TodayViewModel = vi
                 }
             }
         } else {
-            Timeline(log, vm, Modifier.padding(padding).fillMaxSize(), header = {
+            Timeline(log, vm, onEditEntry, Modifier.padding(padding).fillMaxSize(), header = {
                 DayHeader(date, vm)
                 Dashboard(log.totals)
                 Spacer(Modifier.height(8.dp))
@@ -199,14 +200,14 @@ private fun QuickAddRow(vm: TodayViewModel) {
 }
 
 @Composable
-private fun Timeline(log: DayLog, vm: TodayViewModel, modifier: Modifier, header: @Composable () -> Unit) {
+private fun Timeline(log: DayLog, vm: TodayViewModel, onEdit: (Long) -> Unit, modifier: Modifier, header: @Composable () -> Unit) {
     val bySlot = log.entries.groupBy { it.row.mealSlot }
     LazyColumn(modifier, contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp)) {
         item { Column { header() } }
         if (log.entries.isEmpty()) {
             item {
                 Text(
-                    "Nothing logged yet. Tap \"Log food or drink\" or a quick-add button.",
+                    "Nothing logged yet. Tap \"Log food or drink\" or a quick-add button. Tap any entry later to change it.",
                     Modifier.padding(vertical = 24.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -223,15 +224,15 @@ private fun Timeline(log: DayLog, vm: TodayViewModel, modifier: Modifier, header
                         Text("$kcal kcal", style = MaterialTheme.typography.titleMedium)
                     }
                 }
-                items(entries, key = { it.row.id }) { EntryLine(it, onDelete = { vm.delete(it.row.id) }) }
+                items(entries, key = { it.row.id }) { entry -> EntryLine(entry, onEdit = { onEdit(entry.row.id) }, onDelete = { vm.delete(entry.row.id) }) }
             }
         }
     }
 }
 
 @Composable
-private fun EntryLine(e: TimelineEntry, onDelete: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun EntryLine(e: TimelineEntry, onEdit: () -> Unit, onDelete: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(e.row.name, style = MaterialTheme.typography.bodyLarge)
             Text(

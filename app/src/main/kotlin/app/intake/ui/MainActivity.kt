@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.intake.IntakeApplication
 import app.intake.ui.log.AddFoodScreen
 import app.intake.ui.meds.MedicinesScreen
+import app.intake.ui.settings.SettingsScreen
 import app.intake.ui.theme.IntakeTheme
 import app.intake.ui.today.TodayScreen
 
@@ -46,7 +47,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val label: String, val glyph: String) { TODAY("Today", "🍽"), MEDICINES("Medicines", "💊") }
+private enum class Tab(val label: String, val glyph: String) {
+    TODAY("Today", "🍽"),
+    MEDICINES("Medicines", "💊"),
+    SETTINGS("Settings", "⚙"),
+}
 
 @Composable
 private fun Loading() {
@@ -63,7 +68,12 @@ private fun Loading() {
 private fun IntakeAppUi() {
     var tab by rememberSaveable { mutableStateOf(Tab.TODAY) }
     var addingFood by rememberSaveable { mutableStateOf(false) }
+    var editingEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
 
+    editingEntryId?.let { id ->
+        AddFoodScreen(onDone = { editingEntryId = null }, editEntryId = id)
+        return
+    }
     if (addingFood) {
         BackHandler { addingFood = false }
         AddFoodScreen(onDone = { addingFood = false })
@@ -99,8 +109,13 @@ private fun IntakeAppUi() {
                 }
                 Box(Modifier.weight(1f)) {
                     when (tab) {
-                        Tab.TODAY -> TodayScreen(twoPane = wide, onAddFood = { addingFood = true })
+                        Tab.TODAY -> TodayScreen(
+                            twoPane = wide,
+                            onAddFood = { addingFood = true },
+                            onEditEntry = { editingEntryId = it },
+                        )
                         Tab.MEDICINES -> MedicinesScreen()
+                        Tab.SETTINGS -> SettingsScreen()
                     }
                 }
             }

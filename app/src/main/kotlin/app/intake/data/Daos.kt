@@ -83,6 +83,9 @@ interface IntakeDao {
     @Query("SELECT * FROM intake_entry WHERE id = :id")
     suspend fun get(id: Long): IntakeEntryEntity?
 
+    @Update
+    suspend fun update(entry: IntakeEntryEntity)
+
     @Query("DELETE FROM intake_entry WHERE id = :id")
     suspend fun delete(id: Long)
 

@@ -27,6 +27,18 @@ and Galaxy Watch7. See the product spec for the full plan.
 Targets are provisional (1,980 kcal, 133 g protein, the spec's middle case) until the
 targets engine reads body fat from the watch.
 
+## Milestone 1.1
+
+- **Edit entries:** tap any entry on Today to change its quantity, portion, time or meal.
+- **Describe anything:** type a meal in the search box ("2 roti and 1 katori chicken curry",
+  "1 plate restaurant biryani") and tap *Estimate with Claude*. Claude (`claude-opus-5-5`,
+  structured output) splits it into items with calories and 12 nutrients; you check them and
+  log. Each item is saved as your own food (marked "Claude estimate"), so it can be logged
+  again from search without another call. Only the typed text is sent.
+- **Settings:** paste a Claude API key (create one in the Claude Console, platform.claude.com).
+  It is encrypted with an Android Keystore key and never leaves the phone. An optional proxy
+  URL is supported for later.
+
 ## Project layout
 
 | Module | What it holds |
