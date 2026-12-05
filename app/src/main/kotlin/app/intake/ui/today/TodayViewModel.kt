@@ -6,7 +6,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import app.intake.IntakeApplication
+import app.intake.core.DailyTargets
 import app.intake.core.DataSource
+import app.intake.core.Suggestion
 import app.intake.core.ItemKind
 import app.intake.core.LocalDay
 import app.intake.core.MealSlot
@@ -76,6 +78,18 @@ class TodayViewModel(private val repo: IntakeRepository, body: BodyRepository) :
     fun repeatToToday(slot: MealSlot) = viewModelScope.launch {
         val n = repo.repeatSlot(_date.value, slot, System.currentTimeMillis())
         _repeated.value = "Added this ${slot.label.lowercase()} to today ($n ${if (n == 1) "item" else "items"})."
+    }
+
+    private val _suggestions = MutableStateFlow<List<Suggestion>?>(null)
+    /** Null when the panel is closed; empty when there's nothing left to fill. */
+    val suggestions: StateFlow<List<Suggestion>?> = _suggestions.asStateFlow()
+
+    fun suggest(targets: DailyTargets) = viewModelScope.launch {
+        _suggestions.value = repo.suggestions(_date.value, targets)
+    }
+
+    fun closeSuggestions() {
+        _suggestions.value = null
     }
 
     fun clearRepeated() {

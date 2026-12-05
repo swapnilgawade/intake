@@ -46,6 +46,9 @@ data class Draft(
     val warnings: List<String> = emptyList(),
     /** Set when changing an existing entry instead of logging a new one. */
     val editingEntryId: Long? = null,
+    /** Liking 1 to 5 (null = unrated) and tags, shown when editing an entry. */
+    val rating: Int? = null,
+    val tags: Set<String> = emptySet(),
 ) {
     val totals: NutrientTotals get() = NutrientTotals.forGrams(per100g, portion.grams(quantity))
 }
@@ -132,7 +135,14 @@ class AddFoodViewModel(private val repo: IntakeRepository, private val keys: Api
             slot = entry.mealSlot,
             consumedAt = entry.consumedAt,
             editingEntryId = entry.id,
+            rating = repo.rating(entry.id)?.score,
+            tags = repo.rating(entry.id)?.tags?.split('|')?.filter { it.isNotBlank() }?.toSet().orEmpty(),
         )
+    }
+
+    /** Opens the quantity sheet for a suggested food. */
+    fun selectById(itemId: Long) = viewModelScope.launch {
+        repo.item(itemId)?.let { select(it).join() }
     }
 
     fun update(transform: (Draft) -> Draft) {
@@ -155,6 +165,7 @@ class AddFoodViewModel(private val repo: IntakeRepository, private val keys: Api
         if (d.quantity <= 0) return@launch
         if (d.editingEntryId != null) {
             repo.updateEntry(d.editingEntryId, d.quantity, d.portion, d.consumedAt, d.slot)
+            repo.rate(d.editingEntryId, d.rating, d.tags)
         } else {
             repo.log(
                 itemId = d.item.id,

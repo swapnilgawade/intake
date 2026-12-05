@@ -68,6 +68,17 @@ targets engine reads body fat from the watch.
 The Samsung Health Data SDK (for skeletal muscle straight from the watch) needs its AAR,
 downloaded from developer.samsung.com, in `app/libs/`, and developer mode in Samsung Health.
 
+## Milestone 3: ratings and suggestions
+
+- **Ratings:** tap an entry to rate it (Loved, Liked, Okay, Meh, Disliked) and add tags such as
+  "too salty" or "heavy". The timeline shows the rating. Each food gets a preference score,
+  a recency-weighted average (a rating from 30 days ago counts half).
+- **What should I eat?** on Today: finds the 2 to 3 biggest gaps among protein (weighted
+  most), fibre, calcium and potassium, scores foods by how much of the gap one realistic
+  portion closes, penalises sodium (also within the cap), calories, sugar and saturated fat
+  going over, boosts liked and recently eaten foods, and leaves out dislikes, condiments and
+  anything the potassium guard blocks. Each suggestion has a one-line reason and a Log button.
+
 ## Project layout
 
 | Module | What it holds |

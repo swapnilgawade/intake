@@ -24,6 +24,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.intake.core.Liking
 import app.intake.core.LocalDay
 import app.intake.core.MealSlot
 import app.intake.core.Nutrient
@@ -60,7 +62,12 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 @Composable
-fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, onEditEntry: (Long) -> Unit, vm: TodayViewModel = viewModel(factory = TodayViewModel.Factory)) {
+fun TodayScreen(
+    twoPane: Boolean,
+    onAddFood: () -> Unit,
+    onEditEntry: (Long) -> Unit,
+    onLogItem: (Long) -> Unit,
+    vm: TodayViewModel = viewModel(factory = TodayViewModel.Factory)) {
     val day by vm.day.collectAsStateWithLifecycle()
     val date by vm.date.collectAsStateWithLifecycle()
     val lastDeleted by vm.lastDeleted.collectAsStateWithLifecycle()
@@ -69,6 +76,34 @@ fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, onEditEntry: (Long) -> 
     val repeated by vm.repeated.collectAsStateWithLifecycle()
     val bodySummary by vm.body.collectAsStateWithLifecycle()
     val targets = bodySummary?.targets ?: TargetsEngine.compute(null, null)
+    val suggestions by vm.suggestions.collectAsStateWithLifecycle()
+
+    suggestions?.let { list ->
+        AlertDialog(
+            onDismissRequest = vm::closeSuggestions,
+            title = { Text("What to eat next") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (list.isEmpty()) Text("You've met today's protein, fibre, calcium and potassium goals. Nothing to fill.")
+                    list.forEach { s ->
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(s.candidate.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { vm.closeSuggestions(); onLogItem(s.candidate.itemId) }) { Text("Log") }
+                            }
+                            Text(s.reason, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Text(
+                        "Picked from foods that fill your biggest gaps without going over sodium or calories, favouring dishes you rated well.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = vm::closeSuggestions) { Text("Close") } },
+        )
+    }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(repeated) {
@@ -111,7 +146,7 @@ fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, onEditEntry: (Long) -> 
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
                     Dashboard(log.totals, targets, bodySummary?.activeKcalToday.takeIf { date == LocalDate.now(LocalDay.DEFAULT_ZONE) }, bodySummary?.muscleLossWarning == true)
                     Spacer(Modifier.height(12.dp))
-                    QuickAddRow(vm)
+                    QuickAddRow(vm, targets)
                     RepeatRow(repeatable, vm)
                 }
             }
@@ -120,7 +155,7 @@ fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, onEditEntry: (Long) -> 
                 DayHeader(date, vm)
                 Dashboard(log.totals, targets, bodySummary?.activeKcalToday.takeIf { date == LocalDate.now(LocalDay.DEFAULT_ZONE) }, bodySummary?.muscleLossWarning == true)
                 Spacer(Modifier.height(8.dp))
-                QuickAddRow(vm)
+                QuickAddRow(vm, targets)
                 RepeatRow(repeatable, vm)
             })
         }
@@ -216,7 +251,8 @@ private fun Bar(progress: Float, over: Boolean, color: Color = MaterialTheme.col
 }
 
 @Composable
-private fun QuickAddRow(vm: TodayViewModel) {
+private fun QuickAddRow(vm: TodayViewModel, targets: DailyTargets) {
+    OutlinedButton(onClick = { vm.suggest(targets) }, modifier = Modifier.fillMaxWidth()) { Text("What should I eat?") }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         QuickAdd.entries.forEach { q -> AssistChip(onClick = { vm.quickAdd(q) }, label = { Text("+ ${q.label}") }) }
     }
@@ -286,6 +322,7 @@ private fun EntryLine(e: TimelineEntry, onEdit: () -> Unit, onDelete: () -> Unit
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        e.row.ratingScore?.let { Liking.of(it) }?.let { Text(it.emoji, Modifier.padding(end = 8.dp)) }
         e.totals[Nutrient.ENERGY]?.let { Text("${it.roundToInt()} kcal", style = MaterialTheme.typography.bodyMedium) }
         TextButton(onClick = onDelete) { Text("✕") }
     }

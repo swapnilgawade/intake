@@ -51,6 +51,18 @@ interface ItemDao {
     @Query("SELECT * FROM portion_unit WHERE itemId = :itemId ORDER BY sortOrder")
     suspend fun portions(itemId: Long): List<PortionUnitEntity>
 
+    @Query("SELECT * FROM nutrient_value")
+    suspend fun allNutrients(): List<NutrientValueEntity>
+
+    @Query("SELECT * FROM portion_unit ORDER BY itemId, sortOrder")
+    suspend fun allPortions(): List<PortionUnitEntity>
+
+    @Query("SELECT * FROM item WHERE kind IN ('FOOD', 'DRINK') AND archived = 0")
+    suspend fun loggableOnce(): List<ItemEntity>
+
+    @Query("SELECT DISTINCT itemId FROM intake_entry WHERE consumedAt >= :fromMillis")
+    suspend fun loggedSince(fromMillis: Long): List<Long>
+
     /** Items logged most recently first, for the recents list. */
     @Query(
         """SELECT i.* FROM item i JOIN intake_entry e ON e.itemId = i.id
@@ -73,6 +85,8 @@ data class EntryRow(
     val gramsResolved: Double,
     val consumedAt: Long,
     val mealSlot: MealSlot,
+    /** Latest rating for this entry, 1 to 5, if any. */
+    val ratingScore: Int? = null,
 )
 
 @Dao
@@ -91,7 +105,8 @@ interface IntakeDao {
 
     @Query(
         """SELECT e.id, e.itemId, i.name, i.kind, i.isPlainWater, e.quantity, e.unit, e.unitLabel,
-                  e.gramsResolved, e.consumedAt, e.mealSlot
+                  e.gramsResolved, e.consumedAt, e.mealSlot,
+                  (SELECT r.score FROM rating r WHERE r.intakeEntryId = e.id ORDER BY r.createdAt DESC LIMIT 1) AS ratingScore
            FROM intake_entry e JOIN item i ON i.id = e.itemId
            WHERE e.consumedAt >= :fromMillis AND e.consumedAt < :toMillis
            ORDER BY e.consumedAt"""
@@ -100,7 +115,8 @@ interface IntakeDao {
 
     @Query(
         """SELECT e.id, e.itemId, i.name, i.kind, i.isPlainWater, e.quantity, e.unit, e.unitLabel,
-                  e.gramsResolved, e.consumedAt, e.mealSlot
+                  e.gramsResolved, e.consumedAt, e.mealSlot,
+                  (SELECT r.score FROM rating r WHERE r.intakeEntryId = e.id ORDER BY r.createdAt DESC LIMIT 1) AS ratingScore
            FROM intake_entry e JOIN item i ON i.id = e.itemId
            WHERE e.consumedAt >= :fromMillis AND e.consumedAt < :toMillis"""
     )
@@ -170,4 +186,19 @@ interface BodyDao {
 
     @Query("SELECT * FROM body_measurement WHERE type NOT IN ('STEPS', 'ACTIVE_KCAL') ORDER BY measuredAt DESC LIMIT :limit")
     fun recentReadings(limit: Int = 30): Flow<List<BodyMeasurementEntity>>
+}
+
+@Dao
+interface RatingDao {
+    @Insert
+    suspend fun insert(rating: RatingEntity): Long
+
+    @Query("DELETE FROM rating WHERE intakeEntryId = :entryId")
+    suspend fun deleteForEntry(entryId: Long)
+
+    @Query("SELECT * FROM rating WHERE intakeEntryId = :entryId ORDER BY createdAt DESC LIMIT 1")
+    suspend fun forEntry(entryId: Long): RatingEntity?
+
+    @Query("SELECT * FROM rating")
+    suspend fun all(): List<RatingEntity>
 }

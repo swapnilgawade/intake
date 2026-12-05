@@ -95,6 +95,12 @@ private fun IntakeAppUi() {
     var tab by rememberSaveable { mutableStateOf(Tab.TODAY) }
     var addingFood by rememberSaveable { mutableStateOf(false) }
     var editingEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var loggingItemId by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    loggingItemId?.let { id ->
+        AddFoodScreen(onDone = { loggingItemId = null }, preselectItemId = id)
+        return
+    }
 
     editingEntryId?.let { id ->
         AddFoodScreen(onDone = { editingEntryId = null }, editEntryId = id)
@@ -139,6 +145,7 @@ private fun IntakeAppUi() {
                             twoPane = wide,
                             onAddFood = { addingFood = true },
                             onEditEntry = { editingEntryId = it },
+                            onLogItem = { loggingItemId = it },
                         )
                         Tab.MEDICINES -> MedicinesScreen()
                         Tab.BODY -> BodyScreen()

@@ -52,7 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.intake.core.DataSource
+import app.intake.core.Liking
 import app.intake.core.LocalDay
+import app.intake.core.RATING_TAGS
 import app.intake.core.MealSlot
 import app.intake.core.Nutrient
 import app.intake.core.formatQuantity
@@ -69,6 +71,7 @@ import kotlin.math.roundToInt
 fun AddFoodScreen(
     onDone: () -> Unit,
     editEntryId: Long? = null,
+    preselectItemId: Long? = null,
     vm: AddFoodViewModel = viewModel(factory = AddFoodViewModel.Factory),
 ) {
     val query by vm.query.collectAsStateWithLifecycle()
@@ -81,6 +84,18 @@ fun AddFoodScreen(
 
     if (editEntryId != null) {
         LaunchedEffect(editEntryId) { vm.startEdit(editEntryId) }
+        val d = draft
+        BackHandler { vm.cancelDraft(); onDone() }
+        if (d == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else {
+            QuantitySheet(d, vm, onSaved = onDone, onBack = { vm.cancelDraft(); onDone() })
+        }
+        return
+    }
+
+    if (preselectItemId != null) {
+        LaunchedEffect(preselectItemId) { vm.selectById(preselectItemId) }
         val d = draft
         BackHandler { vm.cancelDraft(); onDone() }
         if (d == null) {
@@ -223,6 +238,29 @@ private fun QuantitySheet(d: Draft, vm: AddFoodViewModel, onSaved: () -> Unit, o
                         d.warnings.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     }
                 }
+            }
+
+            if (d.editingEntryId != null && d.item.kind != app.intake.core.ItemKind.MEDICINE) {
+                Text("How did you like it?", style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Liking.entries.forEach { l ->
+                        FilterChip(
+                            selected = d.rating == l.score,
+                            onClick = { vm.update { it.copy(rating = if (it.rating == l.score) null else l.score) } },
+                            label = { Text("${l.emoji} ${l.label}") },
+                        )
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RATING_TAGS.forEach { tag ->
+                        FilterChip(
+                            selected = tag in d.tags,
+                            onClick = { vm.update { it.copy(tags = if (tag in it.tags) it.tags - tag else it.tags + tag) } },
+                            label = { Text(tag) },
+                        )
+                    }
+                }
+                Text("Ratings steer \"What should I eat?\" towards food you enjoy.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             Card(Modifier.fillMaxWidth()) {

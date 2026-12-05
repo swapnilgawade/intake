@@ -1,7 +1,13 @@
 package app.intake.data
 
 import androidx.room.withTransaction
+import app.intake.core.BodyStats
+import app.intake.core.Candidate
+import app.intake.core.DailyTargets
 import app.intake.core.DataSource
+import app.intake.core.Preference
+import app.intake.core.Recommender
+import app.intake.core.Suggestion
 import app.intake.core.EstimatedItem
 import app.intake.core.FoodSearch
 import app.intake.core.ItemKind
@@ -156,6 +162,53 @@ class IntakeRepository(private val db: IntakeDatabase, private val zone: ZoneId 
     /** Puts back an entry removed with [deleteEntry], for the undo snackbar. */
     suspend fun restoreEntry(entry: IntakeEntryEntity) {
         intake.insert(entry)
+    }
+
+    // ---- Ratings and suggestions -----------------------------------------------------
+
+    suspend fun rating(entryId: Long): RatingEntity? = db.ratings().forEntry(entryId)
+
+    /** Sets (or with null [score], clears) how much an entry was liked. */
+    suspend fun rate(entryId: Long, score: Int?, tags: Set<String>) {
+        val entry = intake.get(entryId) ?: return
+        db.withTransaction {
+            db.ratings().deleteForEntry(entryId)
+            if (score != null) {
+                db.ratings().insert(
+                    RatingEntity(intakeEntryId = entryId, itemId = entry.itemId, score = score, tags = tags.joinToString("|"), createdAt = System.currentTimeMillis())
+                )
+            }
+        }
+    }
+
+    /** Liking per item from all ratings, recent ones counting more. */
+    suspend fun preferences(): Map<Long, Double> {
+        val now = System.currentTimeMillis()
+        return db.ratings().all().groupBy { it.itemId }
+            .mapNotNull { (id, rs) -> Preference.score(rs.map { it.score to it.createdAt }, now)?.let { id to it } }
+            .toMap()
+    }
+
+    /** "What should I eat?" for the rest of [date], from today's gaps against [targets]. */
+    suspend fun suggestions(date: LocalDate, targets: DailyTargets): List<Suggestion> {
+        val bounds = LocalDay.boundsMillis(date, zone)
+        val rows = intake.betweenOnce(bounds.first, bounds.last + 1)
+        val perItem = items.allNutrients().groupBy { it.itemId }.mapValues { (_, vs) ->
+            vs.mapNotNull { v -> Nutrient.fromCode(v.nutrientCode)?.let { it to v.amountPer100g } }.toMap()
+        }
+        val eaten = NutrientTotals.sum(rows.mapNotNull { r ->
+            perItem[r.itemId]?.let { NutrientTotals.forGrams(it, r.gramsResolved) }
+        })
+        val portions = items.allPortions().groupBy { it.itemId }
+        val prefs = preferences()
+        val recent = items.loggedSince(System.currentTimeMillis() - 30 * BodyStats.DAY_MS).toSet()
+        val candidates = items.loggableOnce().filter { !it.isPlainWater }.mapNotNull { item ->
+            val ps = portions[item.id].orEmpty().map { Portion(it.unit, it.gramsPerUnit, it.label) }
+            val portion = Recommender.normalPortion(ps) ?: return@mapNotNull null
+            val per100 = perItem[item.id] ?: return@mapNotNull null
+            Candidate(item.id, item.name, item.aliasList(), item.kind, portion, per100, prefs[item.id], item.id in recent)
+        }
+        return Recommender.suggest(candidates, eaten, Recommender.Goals.from(targets), potassiumGuard = meds.potassiumRaisingCount() > 0)
     }
 
     // ---- Spacing rules ---------------------------------------------------------------

@@ -328,3 +328,85 @@ class BodyStatsTest {
         assertFalse(BodyStats.muscleLossWarning(listOf(Reading(now - day, 33.0)), weightDown, now))
     }
 }
+
+class PreferenceTest {
+    private val day = BodyStats.DAY_MS
+
+    @Test
+    fun recentRatingsWeighMore() {
+        val now = 100 * day
+        val p = Preference.score(listOf(5 to now, 1 to now - 60 * day), now)!!
+        assertTrue(p > 4.0, "got $p")
+        assertNull(Preference.score(emptyList(), now))
+    }
+}
+
+class RecommenderTest {
+    private val goals = Recommender.Goals(energyKcal = 1980.0, proteinG = 133.0, fibreG = 30.0, sodiumCapMg = 2000.0)
+
+    private fun food(id: Long, name: String, grams: Double, kcal: Double, protein: Double, sodium: Double,
+                     fibre: Double = 1.0, pref: Double? = null, recent: Boolean = false) =
+        Candidate(id, name, emptyList(), ItemKind.FOOD, Portion(PortionUnit.SERVING, grams, "bowl"),
+            mapOf(Nutrient.ENERGY to kcal, Nutrient.PROTEIN to protein, Nutrient.SODIUM to sodium, Nutrient.FIBRE to fibre),
+            pref, recent)
+
+    private val eaten = NutrientTotals(mapOf(Nutrient.ENERGY to 900.0, Nutrient.PROTEIN to 40.0, Nutrient.SODIUM to 1200.0, Nutrient.FIBRE to 20.0))
+
+    @Test
+    fun picksProteinWithoutBlowingSodium() {
+        val grilledFish = food(1, "Tandoori fish", 100.0, 150.0, 22.0, 300.0)
+        val saltyCurry = food(2, "Restaurant chicken curry", 250.0, 200.0, 10.0, 600.0)
+        val pickle = food(3, "Mango pickle", 15.0, 300.0, 1.0, 12000.0)
+        val s = Recommender.suggest(listOf(saltyCurry, pickle, grilledFish), eaten, goals, potassiumGuard = true)
+        assertEquals("Tandoori fish", s.first().candidate.name)
+        assertTrue(s.none { it.candidate.name == "Mango pickle" && it.score > s.first().score })
+        assertTrue("protein" in s.first().reason, s.first().reason)
+    }
+
+    @Test
+    fun skipsDislikedAndPotassiumSalt() {
+        val disliked = food(1, "Boiled egg", 100.0, 150.0, 13.0, 120.0, pref = 1.5)
+        val liteSalt = food(2, "Lite salt seasoning", 100.0, 50.0, 0.0, 0.0, fibre = 30.0)
+        val ok = food(3, "Paneer bhurji", 150.0, 180.0, 12.0, 300.0)
+        val names = Recommender.suggest(listOf(disliked, liteSalt, ok), eaten, goals, potassiumGuard = true).map { it.candidate.name }
+        assertEquals(listOf("Paneer bhurji"), names)
+    }
+
+    @Test
+    fun likedFoodRanksAboveEqualUnrated() {
+        val a = food(1, "Dal A", 200.0, 100.0, 7.0, 200.0, fibre = 3.0)
+        val b = food(2, "Dal B", 200.0, 100.0, 7.0, 200.0, fibre = 3.0, pref = 5.0, recent = true)
+        assertEquals("Dal B", Recommender.suggest(listOf(a, b), eaten, goals, true).first().candidate.name)
+    }
+
+    @Test
+    fun noSuggestionsWhenGoalsMet() {
+        val full = NutrientTotals(mapOf(Nutrient.PROTEIN to 140.0, Nutrient.FIBRE to 35.0, Nutrient.CALCIUM to 1100.0, Nutrient.POTASSIUM to 3600.0))
+        assertTrue(Recommender.suggest(listOf(food(1, "X", 100.0, 100.0, 10.0, 100.0)), full, goals, true).isEmpty())
+    }
+}
+
+class RecommenderOnSeedTest {
+    @Test
+    fun suggestsSensibleIndianFoodsForAProteinGap() {
+        val f = listOf("../app/src/main/assets/seed/foods.json", "app/src/main/assets/seed/foods.json").map(::File).first { it.exists() }
+        val seed = SeedParser.parse(f.readText())
+        val candidates = seed.foods.mapIndexedNotNull { i, food ->
+            val portion = Recommender.normalPortion(food.toPortions()) ?: return@mapIndexedNotNull null
+            Candidate(i.toLong(), food.name, food.aliases, food.kind, portion, food.nutrients(), null, false)
+        }
+        val eaten = NutrientTotals(mapOf(
+            Nutrient.ENERGY to 1100.0, Nutrient.PROTEIN to 45.0, Nutrient.SODIUM to 1300.0, Nutrient.FIBRE to 15.0,
+            Nutrient.CALCIUM to 550.0, Nutrient.POTASSIUM to 1900.0,
+        ))
+        val goals = Recommender.Goals(1980.0, 133.0, 30.0, 2000.0)
+        val s = Recommender.suggest(candidates, eaten, goals, potassiumGuard = true)
+        s.forEach { System.out.println("REC ${it.score.toInt()}  ${it.candidate.name} [${it.candidate.portion.label} ${it.candidate.portion.gramsPerUnit} g]: ${it.reason}") }
+        assertEquals(5, s.size)
+        s.forEach {
+            assertTrue(it.candidate.perPortion(Nutrient.SODIUM) <= 700.0, "${it.candidate.name} too salty")
+            assertTrue(it.candidate.perPortion(Nutrient.ENERGY) <= 550.0, "${it.candidate.name} too big")
+            assertFalse(Recommender.isCondiment(it.candidate.name))
+        }
+    }
+}
