@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.intake.IntakeApplication
 import app.intake.ui.log.AddFoodScreen
+import app.intake.ui.body.BodyScreen
 import app.intake.ui.meds.MedicinesScreen
 import app.intake.ui.settings.SettingsScreen
 import app.intake.ui.theme.IntakeTheme
@@ -58,6 +59,7 @@ class MainActivity : ComponentActivity() {
 private enum class Tab(val label: String, val glyph: String) {
     TODAY("Today", "🍽"),
     MEDICINES("Medicines", "💊"),
+    BODY("Body", "⚖"),
     SETTINGS("Settings", "⚙"),
 }
 
@@ -82,6 +84,11 @@ private fun IntakeAppUi() {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        // Health Connect only serves apps in the foreground, so sync body data on open.
+        val app = context.applicationContext as IntakeApplication
+        runCatching {
+            if (app.healthSync.isAvailable && app.healthSync.grantedPermissions().isNotEmpty()) app.healthSync.sync()
         }
     }
 
@@ -134,6 +141,7 @@ private fun IntakeAppUi() {
                             onEditEntry = { editingEntryId = it },
                         )
                         Tab.MEDICINES -> MedicinesScreen()
+                        Tab.BODY -> BodyScreen()
                         Tab.SETTINGS -> SettingsScreen()
                     }
                 }

@@ -181,7 +181,7 @@ data class SpacingRuleEntity(
     val reason: String,
 )
 
-enum class MeasurementType { WEIGHT, BODY_FAT_PCT, SKELETAL_MUSCLE_KG, BODY_WATER, BMR, BP_SYSTOLIC, BP_DIASTOLIC, PULSE, ACTIVE_KCAL, STEPS }
+enum class MeasurementType { WEIGHT, BODY_FAT_PCT, SKELETAL_MUSCLE_KG, BODY_WATER, BMR, BP_SYSTOLIC, BP_DIASTOLIC, PULSE, ACTIVE_KCAL, STEPS, HEIGHT_CM }
 enum class MeasurementSource { SAMSUNG_SDK, HEALTH_CONNECT, MANUAL }
 
 @Entity(

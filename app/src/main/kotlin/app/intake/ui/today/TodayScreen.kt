@@ -46,7 +46,9 @@ import app.intake.core.LocalDay
 import app.intake.core.MealSlot
 import app.intake.core.Nutrient
 import app.intake.core.NutrientTotals
+import app.intake.core.DailyTargets
 import app.intake.core.ProvisionalTargets
+import app.intake.core.TargetsEngine
 import app.intake.data.DayLog
 import app.intake.data.TimelineEntry
 import app.intake.ui.formatNutrient
@@ -65,6 +67,8 @@ fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, onEditEntry: (Long) -> 
     val warnings by vm.warnings.collectAsStateWithLifecycle()
     val repeatable by vm.repeatable.collectAsStateWithLifecycle()
     val repeated by vm.repeated.collectAsStateWithLifecycle()
+    val bodySummary by vm.body.collectAsStateWithLifecycle()
+    val targets = bodySummary?.targets ?: TargetsEngine.compute(null, null)
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(repeated) {
@@ -105,7 +109,7 @@ fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, onEditEntry: (Long) -> 
             Row(Modifier.padding(padding).fillMaxSize()) {
                 Timeline(log, vm, onEditEntry, Modifier.weight(1f), header = { DayHeader(date, vm) })
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    Dashboard(log.totals)
+                    Dashboard(log.totals, targets, bodySummary?.activeKcalToday.takeIf { date == LocalDate.now(LocalDay.DEFAULT_ZONE) }, bodySummary?.muscleLossWarning == true)
                     Spacer(Modifier.height(12.dp))
                     QuickAddRow(vm)
                     RepeatRow(repeatable, vm)
@@ -114,7 +118,7 @@ fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, onEditEntry: (Long) -> 
         } else {
             Timeline(log, vm, onEditEntry, Modifier.padding(padding).fillMaxSize(), header = {
                 DayHeader(date, vm)
-                Dashboard(log.totals)
+                Dashboard(log.totals, targets, bodySummary?.activeKcalToday.takeIf { date == LocalDate.now(LocalDay.DEFAULT_ZONE) }, bodySummary?.muscleLossWarning == true)
                 Spacer(Modifier.height(8.dp))
                 QuickAddRow(vm)
                 RepeatRow(repeatable, vm)
@@ -140,33 +144,39 @@ private fun DayHeader(date: LocalDate, vm: TodayViewModel) {
 }
 
 @Composable
-private fun Dashboard(totals: NutrientTotals) {
+private fun Dashboard(totals: NutrientTotals, targets: DailyTargets, exerciseKcal: Double?, muscleWarning: Boolean) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             // Calories front and centre.
             val eaten = totals[Nutrient.ENERGY] ?: 0.0
-            val target = ProvisionalTargets.ENERGY.amount
+            val target = targets.energyKcal
             val remaining = (target - eaten).roundToInt()
             Text("${eaten.roundToInt()} kcal", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
             Text(
                 if (remaining >= 0) "$remaining kcal left of ${target.roundToInt()}" else "${-remaining} kcal over ${target.roundToInt()}",
                 style = MaterialTheme.typography.bodyMedium,
             )
+            exerciseKcal?.takeIf { it > 0 }?.let {
+                Text("${it.roundToInt()} kcal burned in exercise today (watch)", style = MaterialTheme.typography.bodySmall)
+            }
             Spacer(Modifier.height(8.dp))
             Bar((eaten / target).toFloat(), over = eaten > target)
             Spacer(Modifier.height(12.dp))
-            NutrientLine("Protein", totals, ProvisionalTargets.PROTEIN)
-            NutrientLine("Fibre", totals, ProvisionalTargets.FIBRE)
-            NutrientLine("Sodium", totals, ProvisionalTargets.SODIUM)
-            NutrientLine("Water", totals, ProvisionalTargets.WATER)
+            NutrientLine("Protein", totals, targets.forNutrient(Nutrient.PROTEIN)!!)
+            NutrientLine("Fibre", totals, targets.forNutrient(Nutrient.FIBRE)!!)
+            NutrientLine("Sodium", totals, targets.forNutrient(Nutrient.SODIUM)!!)
+            NutrientLine("Water", totals, targets.forNutrient(Nutrient.WATER)!!)
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("Carbs ${formatNutrient(totals, Nutrient.CARBS)} g", style = MaterialTheme.typography.bodySmall)
                 Text("Fat ${formatNutrient(totals, Nutrient.FAT)} g", style = MaterialTheme.typography.bodySmall)
                 Text("Potassium ${formatNutrient(totals, Nutrient.POTASSIUM)} mg", style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(4.dp))
+            if (muscleWarning) {
+                Text("Muscle mass is falling. See the Body tab.", style = MaterialTheme.typography.bodySmall, color = StatusColors.over)
+            }
             Text(
-                "Targets are provisional until body fat syncs from your watch. ≈ means some foods had no value.",
+                targets.basis + ". ≈ means some foods had no value.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -51,6 +51,23 @@ targets engine reads body fat from the watch.
 - **Repeat meals:** on Today, "Same as yesterday" chips log yesterday's breakfast, lunch,
   snacks or dinner again in one tap. Looking at a past day, each meal has "Log this again today".
 
+## Milestone 2: body data and real targets
+
+- **Health Connect sync** (on app open, read only): weight, body fat, BMR, height, blood
+  pressure, steps and exercise calories that Samsung Health shares from the Galaxy Watch7.
+- **Manual readings** for cuff blood pressure, pulse, weight, body fat and skeletal muscle
+  mass. Samsung Health doesn't share skeletal muscle with Health Connect.
+- **Body tab:** 7-day averages, 4-week change, a 60-day weight trend, blood pressure beside
+  today's sodium and potassium, and recent readings.
+- **Targets from body data:** Katch-McArdle on lean mass from the 7-day average weight and
+  body fat, light activity (×1.375), 500 kcal deficit, never below BMR or 1,500 kcal; protein
+  2 g per kg lean mass; fibre 30 g per 2,000 kcal; water 35 ml/kg; sodium 2,000 mg cap,
+  1,500 mg aim. Provisional numbers are used until body fat arrives.
+- **Muscle-loss warning** when skeletal muscle falls more than 0.5 kg in 4 weeks while weight falls.
+
+The Samsung Health Data SDK (for skeletal muscle straight from the watch) needs its AAR,
+downloaded from developer.samsung.com, in `app/libs/`, and developer mode in Samsung Health.
+
 ## Project layout
 
 | Module | What it holds |

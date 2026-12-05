@@ -27,6 +27,7 @@ abstract class IntakeDatabase : RoomDatabase() {
     abstract fun items(): ItemDao
     abstract fun intake(): IntakeDao
     abstract fun medication(): MedicationDao
+    abstract fun body(): BodyDao
 
     companion object {
         fun build(context: Context): IntakeDatabase =

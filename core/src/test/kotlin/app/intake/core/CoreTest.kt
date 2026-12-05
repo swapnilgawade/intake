@@ -275,3 +275,56 @@ class ReminderTimesTest {
         assertNull(ReminderTimes.daysLeft(null, 1.0, 1))
     }
 }
+
+class TargetsTest {
+    @Test
+    fun matchesSpecTableAt35PercentBodyFat() {
+        val t = TargetsEngine.compute(102.0, 35.0)
+        assertTrue(t.fromBodyData)
+        assertEquals(1980.0, t.energyKcal, 10.0)
+        assertEquals(133.0, t.proteinG, 1.0)
+    }
+
+    @Test
+    fun matchesSpecTableAt30And40() {
+        assertEquals(2130.0, TargetsEngine.compute(102.0, 30.0).energyKcal, 10.0)
+        assertEquals(143.0, TargetsEngine.compute(102.0, 30.0).proteinG, 1.0)
+        assertEquals(1830.0, TargetsEngine.compute(102.0, 40.0).energyKcal, 10.0)
+        assertEquals(122.0, TargetsEngine.compute(102.0, 40.0).proteinG, 1.0)
+    }
+
+    @Test
+    fun neverBelowFloorOrBmr() {
+        val t = TargetsEngine.compute(55.0, 40.0)
+        assertTrue(t.energyKcal >= TargetsEngine.CALORIE_FLOOR)
+    }
+
+    @Test
+    fun fallsBackWithoutBodyFat() {
+        val t = TargetsEngine.compute(102.0, null)
+        assertFalse(t.fromBodyData)
+        assertEquals(ProvisionalTargets.ENERGY.amount, t.energyKcal)
+    }
+}
+
+class BodyStatsTest {
+    private val day = BodyStats.DAY_MS
+    private val now = 100 * day
+
+    @Test
+    fun movingAverageUsesLastSevenDays() {
+        val r = listOf(Reading(now - 10 * day, 200.0), Reading(now - 2 * day, 100.0), Reading(now - day, 102.0))
+        assertEquals(101.0, BodyStats.movingAverage(r, now)!!, 1e-9)
+        assertNull(BodyStats.movingAverage(emptyList(), now))
+    }
+
+    @Test
+    fun flagsMuscleLossOnlyWhenWeightAlsoFalls() {
+        val muscle = listOf(Reading(now - 25 * day, 34.0), Reading(now - day, 33.2))
+        val weightDown = listOf(Reading(now - 25 * day, 103.0), Reading(now - day, 101.0))
+        val weightUp = listOf(Reading(now - 25 * day, 101.0), Reading(now - day, 103.0))
+        assertTrue(BodyStats.muscleLossWarning(muscle, weightDown, now))
+        assertFalse(BodyStats.muscleLossWarning(muscle, weightUp, now))
+        assertFalse(BodyStats.muscleLossWarning(listOf(Reading(now - day, 33.0)), weightDown, now))
+    }
+}

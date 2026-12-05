@@ -11,6 +11,8 @@ import app.intake.core.ItemKind
 import app.intake.core.LocalDay
 import app.intake.core.MealSlot
 import app.intake.core.Portion
+import app.intake.data.BodyRepository
+import app.intake.data.BodySummary
 import app.intake.data.DayLog
 import app.intake.data.InputMethod
 import app.intake.data.IntakeEntryEntity
@@ -31,11 +33,15 @@ import kotlinx.coroutines.launch
 enum class QuickAdd(val label: String) { WATER("Water 250 ml"), CHAI("Chai"), COFFEE("Coffee") }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class TodayViewModel(private val repo: IntakeRepository) : ViewModel() {
+class TodayViewModel(private val repo: IntakeRepository, body: BodyRepository) : ViewModel() {
     private val _date = MutableStateFlow(LocalDate.now(LocalDay.DEFAULT_ZONE))
     val date: StateFlow<LocalDate> = _date.asStateFlow()
 
     val day: StateFlow<DayLog?> = _date.flatMapLatest { repo.day(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Targets and today's activity from body data (provisional until body fat is known). */
+    val body: StateFlow<BodySummary?> = body.summary()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Yesterday relative to the day being viewed, for "same as yesterday". */
@@ -126,7 +132,10 @@ class TodayViewModel(private val repo: IntakeRepository) : ViewModel() {
 
     companion object {
         val Factory = viewModelFactory {
-            initializer { TodayViewModel((this[APPLICATION_KEY] as IntakeApplication).repository) }
+            initializer {
+                val app = this[APPLICATION_KEY] as IntakeApplication
+                TodayViewModel(app.repository, app.body)
+            }
         }
     }
 }

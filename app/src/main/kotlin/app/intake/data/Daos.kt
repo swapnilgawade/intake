@@ -148,3 +148,26 @@ interface MedicationDao {
     )
     suspend fun potassiumRaisingCount(): Int
 }
+
+@Dao
+interface BodyDao {
+    /** Synced readings are skipped if already stored (same source and external id). */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(readings: List<BodyMeasurementEntity>)
+
+    /** Daily totals (steps, exercise kcal) are replaced as the day goes on. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(readings: List<BodyMeasurementEntity>)
+
+    @Insert
+    suspend fun insert(reading: BodyMeasurementEntity): Long
+
+    @Query("DELETE FROM body_measurement WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT * FROM body_measurement WHERE type IN (:types) AND measuredAt >= :fromMillis ORDER BY measuredAt")
+    fun since(types: List<String>, fromMillis: Long): Flow<List<BodyMeasurementEntity>>
+
+    @Query("SELECT * FROM body_measurement WHERE type NOT IN ('STEPS', 'ACTIVE_KCAL') ORDER BY measuredAt DESC LIMIT :limit")
+    fun recentReadings(limit: Int = 30): Flow<List<BodyMeasurementEntity>>
+}

@@ -2,6 +2,8 @@ package app.intake
 
 import android.app.Application
 import app.intake.data.ApiKeyStore
+import app.intake.data.BodyRepository
+import app.intake.health.HealthConnectSync
 import app.intake.data.IntakeDatabase
 import app.intake.data.IntakeRepository
 import app.intake.data.SeedLoader
@@ -21,6 +23,10 @@ class IntakeApplication : Application() {
         private set
     lateinit var apiKeys: ApiKeyStore
         private set
+    lateinit var body: BodyRepository
+        private set
+    lateinit var healthSync: HealthConnectSync
+        private set
 
     private val _seeded = MutableStateFlow(false)
     /** False until the food catalogue and routine are in the database. */
@@ -33,6 +39,8 @@ class IntakeApplication : Application() {
         val db = IntakeDatabase.build(this)
         repository = IntakeRepository(db)
         apiKeys = ApiKeyStore(this)
+        body = BodyRepository(db)
+        healthSync = HealthConnectSync(this, db.body())
         Notifications.createChannels(this)
         appScope.launch {
             SeedLoader(this@IntakeApplication, db).seedIfNeeded()
