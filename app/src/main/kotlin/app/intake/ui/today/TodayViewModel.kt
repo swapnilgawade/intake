@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -36,6 +37,44 @@ class TodayViewModel(private val repo: IntakeRepository) : ViewModel() {
 
     val day: StateFlow<DayLog?> = _date.flatMapLatest { repo.day(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Yesterday relative to the day being viewed, for "same as yesterday". */
+    private val previousDay: StateFlow<DayLog?> = _date.flatMapLatest { repo.day(it.minusDays(1)) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /**
+     * Meals eaten yesterday that are still empty today, with how many items each had.
+     * Only offered when looking at today.
+     */
+    val repeatable: StateFlow<List<Pair<MealSlot, Int>>> = combine(_date, day, previousDay) { date, today, prev ->
+        if (date != LocalDate.now(LocalDay.DEFAULT_ZONE) || today == null || prev == null) return@combine emptyList<Pair<MealSlot, Int>>()
+        val filled = today.entries.filter { it.row.kind != ItemKind.MEDICINE }.map { it.row.mealSlot }.toSet()
+        prev.entries.filter { it.row.kind != ItemKind.MEDICINE && it.row.mealSlot != MealSlot.OTHER }
+            .groupBy { it.row.mealSlot }
+            .filterKeys { it !in filled }
+            .toSortedMap()
+            .map { (slot, entries) -> slot to entries.size }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _repeated = MutableStateFlow<String?>(null)
+    /** A short confirmation after repeating a meal, for the snackbar. */
+    val repeated: StateFlow<String?> = _repeated.asStateFlow()
+
+    /** Logs [slot] from the day before the viewed one again, now. */
+    fun repeatYesterday(slot: MealSlot) = viewModelScope.launch {
+        val n = repo.repeatSlot(_date.value.minusDays(1), slot, System.currentTimeMillis())
+        _repeated.value = "Logged yesterday's ${slot.label.lowercase()} again ($n ${if (n == 1) "item" else "items"}). Tap an item to adjust it."
+    }
+
+    /** Logs [slot] from the viewed (past) day again, today, now. */
+    fun repeatToToday(slot: MealSlot) = viewModelScope.launch {
+        val n = repo.repeatSlot(_date.value, slot, System.currentTimeMillis())
+        _repeated.value = "Added this ${slot.label.lowercase()} to today ($n ${if (n == 1) "item" else "items"})."
+    }
+
+    fun clearRepeated() {
+        _repeated.value = null
+    }
 
     /** Set after a delete so the screen can offer undo. */
     private val _lastDeleted = MutableStateFlow<IntakeEntryEntity?>(null)

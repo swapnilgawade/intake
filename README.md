@@ -39,6 +39,18 @@ targets engine reads body fat from the watch.
   It is encrypted with an Android Keystore key and never leaves the phone. An optional proxy
   URL is supported for later.
 
+## Milestone 1.2
+
+- **Medicine reminders:** notifications at each scheduled time (Thyronorm 8 AM, Telma 40 and
+  multivitamin 10 AM) with Taken, Snooze 10 min and Skip buttons. Exact alarms, restored after
+  a reboot. A dose already marked in the app doesn't notify.
+- **Breakfast nudge:** 30 minutes after Thyronorm is marked taken, "You can have breakfast
+  now", unless breakfast is already logged.
+- **Refill alert:** when a counted medicine is down to about 7 days (set pill counts on the
+  Medicines tab).
+- **Repeat meals:** on Today, "Same as yesterday" chips log yesterday's breakfast, lunch,
+  snacks or dinner again in one tap. Looking at a past day, each meal has "Log this again today".
+
 ## Project layout
 
 | Module | What it holds |

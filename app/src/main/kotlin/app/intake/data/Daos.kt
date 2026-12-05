@@ -121,6 +121,9 @@ interface MedicationDao {
     @Query("SELECT * FROM medication_schedule WHERE active = 1")
     fun activeSchedules(): Flow<List<MedicationScheduleEntity>>
 
+    @Query("SELECT * FROM medication_schedule WHERE active = 1")
+    suspend fun activeSchedulesOnce(): List<MedicationScheduleEntity>
+
     @Query("SELECT * FROM dose_event WHERE scheduledAt >= :fromMillis AND scheduledAt < :toMillis")
     fun eventsBetween(fromMillis: Long, toMillis: Long): Flow<List<DoseEventEntity>>
 

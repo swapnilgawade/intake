@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,7 +63,16 @@ fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, onEditEntry: (Long) -> 
     val date by vm.date.collectAsStateWithLifecycle()
     val lastDeleted by vm.lastDeleted.collectAsStateWithLifecycle()
     val warnings by vm.warnings.collectAsStateWithLifecycle()
+    val repeatable by vm.repeatable.collectAsStateWithLifecycle()
+    val repeated by vm.repeated.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(repeated) {
+        repeated?.let {
+            snackbar.showSnackbar(it, duration = SnackbarDuration.Short)
+            vm.clearRepeated()
+        }
+    }
 
     LaunchedEffect(lastDeleted) {
         if (lastDeleted != null) {
@@ -97,6 +108,7 @@ fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, onEditEntry: (Long) -> 
                     Dashboard(log.totals)
                     Spacer(Modifier.height(12.dp))
                     QuickAddRow(vm)
+                    RepeatRow(repeatable, vm)
                 }
             }
         } else {
@@ -105,6 +117,7 @@ fun TodayScreen(twoPane: Boolean, onAddFood: () -> Unit, onEditEntry: (Long) -> 
                 Dashboard(log.totals)
                 Spacer(Modifier.height(8.dp))
                 QuickAddRow(vm)
+                RepeatRow(repeatable, vm)
             })
         }
     }
@@ -199,6 +212,20 @@ private fun QuickAddRow(vm: TodayViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RepeatRow(slots: List<Pair<MealSlot, Int>>, vm: TodayViewModel) {
+    if (slots.isEmpty()) return
+    Column(Modifier.padding(top = 8.dp)) {
+        Text("Same as yesterday", style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            slots.forEach { (slot, count) ->
+                AssistChip(onClick = { vm.repeatYesterday(slot) }, label = { Text("↻ ${slot.label} ($count)") })
+            }
+        }
+    }
+}
+
 @Composable
 private fun Timeline(log: DayLog, vm: TodayViewModel, onEdit: (Long) -> Unit, modifier: Modifier, header: @Composable () -> Unit) {
     val bySlot = log.entries.groupBy { it.row.mealSlot }
@@ -218,10 +245,18 @@ private fun Timeline(log: DayLog, vm: TodayViewModel, onEdit: (Long) -> Unit, mo
             if (entries.isNotEmpty()) {
                 item(key = "slot-$slot") {
                     val kcal = entries.sumOf { it.totals[Nutrient.ENERGY] ?: 0.0 }.roundToInt()
-                    Row(Modifier.padding(top = 16.dp, bottom = 4.dp)) {
-                        Text(if (slot == MealSlot.OTHER) "Medicines and other" else slot.label,
-                            style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        Text("$kcal kcal", style = MaterialTheme.typography.titleMedium)
+                    Column {
+                        Row(Modifier.padding(top = 16.dp, bottom = 4.dp)) {
+                            Text(
+                                if (slot == MealSlot.OTHER) "Medicines and other" else slot.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text("$kcal kcal", style = MaterialTheme.typography.titleMedium)
+                        }
+                        if (log.date < LocalDate.now(LocalDay.DEFAULT_ZONE) && slot != MealSlot.OTHER) {
+                            TextButton(onClick = { vm.repeatToToday(slot) }) { Text("↻ Log this ${slot.label.lowercase()} again today") }
+                        }
                     }
                 }
                 items(entries, key = { it.row.id }) { entry -> EntryLine(entry, onEdit = { onEdit(entry.row.id) }, onDelete = { vm.delete(entry.row.id) }) }

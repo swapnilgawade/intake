@@ -257,6 +257,57 @@ class IntakeRepository(private val db: IntakeDatabase, private val zone: ZoneId 
         }
     }
 
+    suspend fun activeSchedules(): List<MedicationScheduleEntity> = meds.activeSchedulesOnce()
+
+    suspend fun schedule(id: Long): MedicationScheduleEntity? = meds.schedule(id)
+
+    /** The dose due at [scheduledAt] for [scheduleId], with its current status. */
+    suspend fun doseFor(scheduleId: Long, scheduledAt: Long): DoseItem? {
+        val s = meds.schedule(scheduleId) ?: return null
+        val item = items.get(s.itemId) ?: return null
+        val time = java.time.Instant.ofEpochMilli(scheduledAt).atZone(zone).toLocalTime()
+        return DoseItem(s, item, scheduledAt, time, meds.event(scheduleId, scheduledAt))
+    }
+
+    /** Minutes to wait before eating after taking [itemId] (30 for Thyronorm), or null. */
+    suspend fun foodGapAfter(itemId: Long): Int? =
+        meds.spacingRules().firstOrNull { it.subjectItemId == itemId && it.targetItemId == null && it.onlyAfter }?.minMinutes
+
+    /** True if any food or drink other than water was logged in [fromMillis]..[toMillis]. */
+    suspend fun hasFoodBetween(fromMillis: Long, toMillis: Long): Boolean =
+        intake.betweenOnce(fromMillis, toMillis + 1).any {
+            (it.kind == ItemKind.FOOD || it.kind == ItemKind.DRINK) && !it.isPlainWater
+        }
+
+    /**
+     * Logs again everything eaten in [slot] on [from], at [atMillis]. Medicines are left out
+     * because doses are recorded from the Medicines tab. Returns how many entries were added.
+     */
+    suspend fun repeatSlot(from: LocalDate, slot: MealSlot, atMillis: Long): Int {
+        val bounds = LocalDay.boundsMillis(from, zone)
+        val rows = intake.betweenOnce(bounds.first, bounds.last + 1)
+            .filter { it.mealSlot == slot && it.kind != ItemKind.MEDICINE }
+            .sortedBy { it.consumedAt }
+        db.withTransaction {
+            rows.forEach { r ->
+                intake.insert(
+                    IntakeEntryEntity(
+                        itemId = r.itemId,
+                        quantity = r.quantity,
+                        unit = r.unit,
+                        unitLabel = r.unitLabel,
+                        gramsResolved = r.gramsResolved,
+                        consumedAt = atMillis,
+                        zoneId = zone.id,
+                        mealSlot = slot,
+                        inputMethod = InputMethod.RECENT,
+                    )
+                )
+            }
+        }
+        return rows.size
+    }
+
     suspend fun setPillCount(scheduleId: Long, count: Int?) {
         val s = meds.schedule(scheduleId) ?: return
         meds.updateSchedule(s.copy(pillCount = count))

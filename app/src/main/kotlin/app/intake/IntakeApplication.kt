@@ -5,11 +5,14 @@ import app.intake.data.ApiKeyStore
 import app.intake.data.IntakeDatabase
 import app.intake.data.IntakeRepository
 import app.intake.data.SeedLoader
+import app.intake.reminders.Notifications
+import app.intake.reminders.ReminderScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Hand-wired dependencies; small enough not to need a DI framework yet. */
@@ -30,9 +33,16 @@ class IntakeApplication : Application() {
         val db = IntakeDatabase.build(this)
         repository = IntakeRepository(db)
         apiKeys = ApiKeyStore(this)
+        Notifications.createChannels(this)
         appScope.launch {
             SeedLoader(this@IntakeApplication, db).seedIfNeeded()
             _seeded.value = true
+            ReminderScheduler.scheduleAll(this@IntakeApplication, repository)
         }
+    }
+
+    /** Suspends until first-launch seeding is done (for receivers that start the process). */
+    suspend fun awaitSeeded() {
+        seeded.first { it }
     }
 }

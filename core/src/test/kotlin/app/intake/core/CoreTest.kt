@@ -246,3 +246,32 @@ class SchemaJsonTest {
         assertTrue("\"energy_kcal\":{\"type\":\"number\"}" in text, text)
     }
 }
+
+class ReminderTimesTest {
+    private val zone = ZoneId.of("Asia/Kolkata")
+    private fun at(s: String) = java.time.LocalDateTime.parse(s).atZone(zone).toInstant().toEpochMilli()
+
+    @Test
+    fun laterTodayOrTomorrow() {
+        // Saturday 5 Dec 2026, 7:30 AM -> today 8:00
+        assertEquals(at("2026-12-05T08:00"), ReminderTimes.nextOccurrence(LocalTime.of(8, 0), 127, at("2026-12-05T07:30"), zone))
+        // 9:00 AM -> tomorrow 8:00
+        assertEquals(at("2026-12-06T08:00"), ReminderTimes.nextOccurrence(LocalTime.of(8, 0), 127, at("2026-12-05T09:00"), zone))
+    }
+
+    @Test
+    fun respectsDaysAndEndDate() {
+        val weekdays = 0b0011111
+        // Saturday -> next Monday
+        assertEquals(at("2026-12-07T10:00"), ReminderTimes.nextOccurrence(LocalTime.of(10, 0), weekdays, at("2026-12-05T09:00"), zone))
+        assertNull(ReminderTimes.nextOccurrence(LocalTime.of(10, 0), 127, at("2026-12-05T11:00"), zone, end = LocalDate.of(2026, 12, 5)))
+    }
+
+    @Test
+    fun parsesTimesAndDaysLeft() {
+        assertEquals(listOf(LocalTime.of(8, 0), LocalTime.of(20, 30)), ReminderTimes.parseTimes("08:00, 20:30,bad"))
+        assertEquals(7, ReminderTimes.daysLeft(7, 1.0, 1))
+        assertEquals(3, ReminderTimes.daysLeft(7, 1.0, 2))
+        assertNull(ReminderTimes.daysLeft(null, 1.0, 1))
+    }
+}
