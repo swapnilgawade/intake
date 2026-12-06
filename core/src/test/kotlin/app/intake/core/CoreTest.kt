@@ -225,6 +225,14 @@ class MealEstimateTest {
     }
 
     @Test
+    fun scalesQuantityWeightAndNutrients() {
+        val roti = MealEstimateParser.parse(sample).items.first().scaledTo(3.0)
+        assertEquals(120.0, roti.grams, 1e-9)
+        assertEquals(360.0, roti.totals()[Nutrient.ENERGY]!!, 1e-9)
+        assertEquals(40.0, roti.portion().gramsPerUnit, 1e-9)
+    }
+
+    @Test
     fun schemaRequiresEveryEstimatedNutrient() {
         @Suppress("UNCHECKED_CAST")
         val item = ((ClaudeMealEstimator.SCHEMA["properties"] as Map<String, Any>)["items"] as Map<String, Any>)["items"] as Map<String, Any>
@@ -408,5 +416,36 @@ class RecommenderOnSeedTest {
             assertTrue(it.candidate.perPortion(Nutrient.ENERGY) <= 550.0, "${it.candidate.name} too big")
             assertFalse(Recommender.isCondiment(it.candidate.name))
         }
+    }
+}
+
+class NutrientGridTest {
+    private val targets = DailyTargets(2000.0, 130.0, 30.0, 3500.0, basis = "test", fromBodyData = false)
+
+    private fun cell(cells: List<GridCell>, n: Nutrient) = cells.first { it.nutrient == n }
+
+    @Test
+    fun coloursLimitsAndGoals() {
+        val totals = NutrientTotals(
+            known = mapOf(
+                Nutrient.SODIUM to 1700.0, Nutrient.SATURATED_FAT to 30.0, Nutrient.PROTEIN to 125.0,
+                Nutrient.CALCIUM to 300.0, Nutrient.POTASSIUM to 1000.0, Nutrient.ENERGY to 1200.0,
+            ),
+        )
+        val cells = NutrientGrid.cells(totals, targets)
+        assertEquals(NutrientGrid.ORDER.size, cells.size)
+        assertEquals(GridStatus.NEAR_LIMIT, cell(cells, Nutrient.SODIUM).status)
+        assertEquals(GridStatus.OVER, cell(cells, Nutrient.SATURATED_FAT).status)
+        assertEquals(GridStatus.ON_TRACK, cell(cells, Nutrient.PROTEIN).status)
+        assertEquals(GridStatus.UNDER, cell(cells, Nutrient.CALCIUM).status)
+        assertEquals(30, cell(cells, Nutrient.CALCIUM).percent)
+        assertEquals(GridStatus.ON_TRACK, cell(cells, Nutrient.ENERGY).status)
+        assertEquals(GridStatus.NO_DATA, cell(cells, Nutrient.ZINC).status)
+    }
+
+    @Test
+    fun potassiumIsNeverFlaggedLow() {
+        val cells = NutrientGrid.cells(NutrientTotals(known = mapOf(Nutrient.POTASSIUM to 10.0)), targets)
+        assertEquals(GridStatus.INFO, cell(cells, Nutrient.POTASSIUM).status)
     }
 }

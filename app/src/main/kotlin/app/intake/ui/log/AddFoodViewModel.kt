@@ -61,6 +61,7 @@ data class EstimateReview(
     val slot: MealSlot,
     val consumedAt: Long,
     val warnings: List<String>,
+    val method: InputMethod = InputMethod.TEXT,
 ) {
     val chosen: List<EstimatedItem> get() = estimate.items.filterIndexed { i, _ -> i in selected }
     val totals: NutrientTotals get() = NutrientTotals.sum(chosen.map { it.totals() })
@@ -184,26 +185,45 @@ class AddFoodViewModel(private val repo: IntakeRepository, private val keys: Api
 
     val hasApiKey: Boolean get() = keys.hasKey
 
-    fun estimate(text: String) = viewModelScope.launch {
-        if (text.isBlank()) return@launch
+    fun estimate(text: String) {
+        if (text.isBlank()) return
+        runEstimate(text, InputMethod.TEXT) { it.estimate(text) }
+    }
+
+    /** Estimates a plate photo. [jpeg] is already downscaled; [note] is optional context from the user. */
+    fun estimatePhoto(jpeg: ByteArray, note: String) {
+        val label = if (note.isBlank()) "Plate photo" else "Plate photo: ${note.trim()}"
+        runEstimate(label, InputMethod.PHOTO) { it.estimatePhoto(jpeg, note) }
+    }
+
+    fun photoFailed(message: String) {
+        _estimateState.value = EstimateState.Failed(message)
+    }
+
+    private fun runEstimate(
+        label: String,
+        method: InputMethod,
+        call: (ClaudeMealEstimator) -> MealEstimate,
+    ) = viewModelScope.launch {
         val key = keys.apiKey
         if (key.isNullOrBlank()) {
             _estimateState.value = EstimateState.Failed("Add your Claude API key in Settings first.")
             return@launch
         }
-        _estimateState.value = EstimateState.Working(text)
+        _estimateState.value = EstimateState.Working(label)
         try {
             val estimate = withContext(Dispatchers.IO) {
-                ClaudeMealEstimator(key, keys.baseUrl).use { it.estimate(text) }
+                ClaudeMealEstimator(key, keys.baseUrl).use(call)
             }
             val now = System.currentTimeMillis()
             _review.value = EstimateReview(
-                text = text,
+                text = label,
                 estimate = estimate,
                 selected = estimate.items.indices.toSet(),
                 slot = MealSlot.forTime(LocalTime.now(LocalDay.DEFAULT_ZONE)),
                 consumedAt = now,
                 warnings = repo.foodSpacingWarnings(now),
+                method = method,
             )
             _estimateState.value = EstimateState.Idle
         } catch (e: EstimateException) {
@@ -216,6 +236,13 @@ class AddFoodViewModel(private val repo: IntakeRepository, private val keys: Api
     fun toggleEstimateItem(index: Int) {
         _review.value = _review.value?.let { r ->
             r.copy(selected = if (index in r.selected) r.selected - index else r.selected + index)
+        }
+    }
+
+    fun setEstimateQuantity(index: Int, quantity: Double) {
+        _review.value = _review.value?.let { r ->
+            val items = r.estimate.items.mapIndexed { i, it -> if (i == index) it.scaledTo(quantity) else it }
+            r.copy(estimate = r.estimate.copy(items = items))
         }
     }
 
@@ -235,7 +262,7 @@ class AddFoodViewModel(private val repo: IntakeRepository, private val keys: Api
 
     fun saveReview(onSaved: () -> Unit) = viewModelScope.launch {
         val r = _review.value ?: return@launch
-        r.chosen.forEach { repo.logEstimate(it, r.consumedAt, r.slot) }
+        r.chosen.forEach { repo.logEstimate(it, r.consumedAt, r.slot, r.method) }
         _review.value = null
         onSaved()
     }

@@ -132,7 +132,9 @@ class IntakeRepository(private val db: IntakeDatabase, private val zone: ZoneId 
      * Saves one of Claude's estimates as a reusable food (marked as an estimate) and logs it.
      * Later it shows up in search, so the same dish can be logged again without asking Claude.
      */
-    suspend fun logEstimate(est: EstimatedItem, consumedAt: Long, slot: MealSlot): Long = db.withTransaction {
+    suspend fun logEstimate(
+        est: EstimatedItem, consumedAt: Long, slot: MealSlot, method: InputMethod = InputMethod.TEXT,
+    ): Long = db.withTransaction {
         val existing = items.findByName(est.kind.name, est.name)?.takeIf { it.source == DataSource.AI_ESTIMATE }
         val itemId = existing?.id ?: items.insert(
             ItemEntity(kind = est.kind, name = est.name, source = DataSource.AI_ESTIMATE)
@@ -149,7 +151,7 @@ class IntakeRepository(private val db: IntakeDatabase, private val zone: ZoneId 
                 )
             )
         }
-        log(itemId, est.quantity, portion, consumedAt, slot, InputMethod.TEXT)
+        log(itemId, est.quantity, portion, consumedAt, slot, method)
     }
 
     /** Spacing warnings for eating something (any food) at [atMillis], before it has an item id. */

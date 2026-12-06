@@ -1,6 +1,23 @@
 package app.intake.ui.log
 
+import android.content.ActivityNotFoundException
+import android.graphics.ImageDecoder
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import app.intake.core.PortionUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -120,6 +137,35 @@ fun AddFoodScreen(
         return
     }
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var captureUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var pendingPhoto by rememberSaveable { mutableStateOf<Uri?>(null) }
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) pendingPhoto = captureUri
+    }
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) pendingPhoto = uri
+    }
+    pendingPhoto?.let { uri ->
+        PhotoNoteDialog(
+            uri = uri,
+            onDismiss = { pendingPhoto = null; PhotoInput.clear(context) },
+            onEstimate = { note ->
+                pendingPhoto = null
+                scope.launch {
+                    try {
+                        val jpeg = PhotoInput.loadJpeg(context, uri)
+                        PhotoInput.clear(context)
+                        vm.estimatePhoto(jpeg, note)
+                    } catch (e: Exception) {
+                        vm.photoFailed("Couldn't read that photo: ${e.message ?: e.javaClass.simpleName}")
+                    }
+                }
+            },
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -138,6 +184,32 @@ fun AddFoodScreen(
             )
             if (query.isNotBlank()) {
                 EstimateCard(query, estimateState, onClick = { vm.estimate(query) })
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp, 12.dp, 16.dp, 0.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val working = estimateState is EstimateState.Working
+                    OutlinedButton(
+                        enabled = !working,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val uri = PhotoInput.newCaptureUri(context)
+                            captureUri = uri
+                            try {
+                                takePicture.launch(uri)
+                            } catch (e: ActivityNotFoundException) {
+                                vm.photoFailed("No camera app found. Pick a photo from the gallery instead.")
+                            }
+                        },
+                    ) { Text("📷 Photo of plate") }
+                    OutlinedButton(
+                        enabled = !working,
+                        modifier = Modifier.weight(1f),
+                        onClick = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    ) { Text("🖼 From gallery") }
+                }
+                PhotoStatus(estimateState)
             }
             if (query.isBlank()) {
                 Text(
@@ -351,17 +423,28 @@ private fun EstimateReviewScreen(r: EstimateReview, vm: AddFoodViewModel, onSave
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("\u201c${r.text}\u201d", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (r.method == app.intake.data.InputMethod.PHOTO) "${r.text}. Untick anything that isn't there and fix amounts with − and +."
+                else "\u201c${r.text}\u201d",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             r.estimate.items.forEachIndexed { i, item ->
                 Card(Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = i in r.selected, onCheckedChange = { vm.toggleEstimateItem(i) })
                         Column(Modifier.weight(1f)) {
                             Text(item.name, style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                "${formatQuantity(item.quantity)} ${item.unitLabel} · ${item.grams.roundToInt()} ${if (item.kind == app.intake.core.ItemKind.DRINK) "ml" else "g"}",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            val step = if (item.unit == PortionUnit.GRAM || item.unit == PortionUnit.ML) 25.0 else 0.5
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = { vm.setEstimateQuantity(i, (item.quantity - step).coerceAtLeast(step)) },
+                                    enabled = item.quantity > step,
+                                ) { Text("−") }
+                                Text(
+                                    "${formatQuantity(item.quantity)} ${item.unitLabel} · ${item.grams.roundToInt()} ${if (item.kind == app.intake.core.ItemKind.DRINK) "ml" else "g"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                TextButton(onClick = { vm.setEstimateQuantity(i, item.quantity + step) }) { Text("+") }
+                            }
                             val t = item.totals()
                             Text(
                                 "Protein ${formatNutrient(t, Nutrient.PROTEIN)} g · Carbs ${formatNutrient(t, Nutrient.CARBS)} g · " +
@@ -408,4 +491,67 @@ private fun EstimateReviewScreen(r: EstimateReview, vm: AddFoodViewModel, onSave
     if (pickingTime) {
         TimeDialog(r.consumedAt, onDismiss = { pickingTime = false }, onSet = { vm.setReviewTime(it); pickingTime = false })
     }
+}
+
+@Composable
+private fun PhotoStatus(state: EstimateState) {
+    when (state) {
+        is EstimateState.Working -> Row(
+            Modifier.fillMaxWidth().padding(16.dp, 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(Modifier.width(20.dp).height(20.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(12.dp))
+            Text("Claude is looking at your plate…", style = MaterialTheme.typography.bodyMedium)
+        }
+        is EstimateState.Failed -> Text(
+            state.message,
+            style = MaterialTheme.typography.bodySmall,
+            color = StatusColors.over,
+            modifier = Modifier.padding(16.dp, 8.dp),
+        )
+        EstimateState.Idle -> Text(
+            "Snap your plate and Claude estimates what's on it. Only the photo and your note are sent.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(16.dp, 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun PhotoNoteDialog(uri: Uri, onDismiss: () -> Unit, onEstimate: (String) -> Unit) {
+    val context = LocalContext.current
+    var note by rememberSaveable { mutableStateOf("") }
+    var preview by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(uri) {
+        preview = runCatching {
+            withContext(Dispatchers.IO) {
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
+                    val scale = 640.0 / maxOf(info.size.width, info.size.height)
+                    if (scale < 1.0) d.setTargetSize((info.size.width * scale).toInt(), (info.size.height * scale).toInt())
+                }.asImageBitmap()
+            }
+        }.getOrNull()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Estimate this plate") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                preview?.let {
+                    Image(it, contentDescription = "Your plate", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(200.dp))
+                }
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("Note (optional)") },
+                    placeholder = { Text("e.g. paneer, not tofu; ate half the rice") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = { Button(onClick = { onEstimate(note) }) { Text("Estimate") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

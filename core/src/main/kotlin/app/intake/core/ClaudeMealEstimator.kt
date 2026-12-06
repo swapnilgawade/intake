@@ -4,6 +4,8 @@ import com.anthropic.client.AnthropicClient
 import com.anthropic.client.okhttp.AnthropicOkHttpClient
 import com.anthropic.core.JsonValue
 import com.anthropic.errors.AnthropicServiceException
+import com.anthropic.models.beta.messages.BetaBase64ImageSource
+import com.anthropic.models.beta.messages.BetaContentBlockParam
 import com.anthropic.models.beta.messages.BetaJsonOutputFormat
 import com.anthropic.models.beta.messages.BetaOutputConfig
 import com.anthropic.models.beta.messages.BetaStopReason
@@ -24,11 +26,37 @@ class ClaudeMealEstimator(apiKey: String, baseUrl: String? = null) : AutoCloseab
 
     fun estimate(mealText: String): MealEstimate {
         require(mealText.isNotBlank()) { "Describe what you ate" }
+        return run { it.addUserMessage(mealText.trim()) }
+    }
+
+    /**
+     * Estimates a meal from a plate photo (JPEG, already downscaled) plus an optional note
+     * such as "small katori, no ghee". Only the photo and note are sent.
+     */
+    fun estimatePhoto(jpeg: ByteArray, note: String?): MealEstimate {
+        require(jpeg.isNotEmpty()) { "No photo" }
+        val image = BetaContentBlockParam.ofImage(
+            BetaBase64ImageSource.builder()
+                .mediaType(BetaBase64ImageSource.MediaType.IMAGE_JPEG)
+                .data(java.util.Base64.getEncoder().encodeToString(jpeg))
+                .build()
+        )
+        val text = BetaContentBlockParam.ofText(
+            buildString {
+                append("Estimate everything on this plate. ")
+                append(PHOTO_GUIDE)
+                if (!note.isNullOrBlank()) append("\nThe user adds: ").append(note.trim())
+            }
+        )
+        return run { it.addUserMessageOfContentBlockParams(listOf(image, text)) }
+    }
+
+    private fun run(addUserContent: (MessageCreateParams.Builder) -> MessageCreateParams.Builder): MealEstimate {
         val params = MessageCreateParams.builder()
             .model(MODEL)
             .maxTokens(16000L)
             .system(SYSTEM_PROMPT)
-            .addUserMessage(mealText.trim())
+            .let(addUserContent)
             .outputConfig(
                 BetaOutputConfig.builder()
                     // A simple estimation task; low effort keeps it fast and cheap.
@@ -115,9 +143,17 @@ class ClaudeMealEstimator(apiKey: String, baseUrl: String? = null) : AutoCloseab
             ),
         )
 
+        val PHOTO_GUIDE = """
+            Judge portions from visual cues: a dinner plate or steel thali is about 25 to 28 cm across, a katori holds
+            about 150 ml, a roti is about 15 to 18 cm across, a serving spoon holds about 2 tablespoons. Name each dish you
+            can see; if you are unsure what a dish is, give your best guess and say so in note. Count rotis, pieces and
+            katoris you can see. Include visible ghee, oil, chutney or pickle as separate items when they look like a
+            meaningful amount.
+        """.trimIndent()
+
         val SYSTEM_PROMPT = """
             You estimate the nutrition of meals for a personal food log used in India.
-            The user types what they ate, often home-cooked Indian food with household portions.
+            The user types what they ate or sends a photo of their plate, often home-cooked Indian food with household portions.
 
             Split the description into separate items (for example "2 rotis and 1 katori dal" is two items).
             For each item give:

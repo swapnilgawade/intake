@@ -1,6 +1,16 @@
 package app.intake.ui.today
 
 import androidx.compose.foundation.clickable
+import app.intake.core.NutrientGrid
+import app.intake.core.GridStatus
+import app.intake.core.GridCell
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -204,11 +214,11 @@ private fun Dashboard(totals: NutrientTotals, targets: DailyTargets, onSuggest: 
             NutrientLine("Fibre", totals, targets.forNutrient(Nutrient.FIBRE)!!)
             NutrientLine("Sodium", totals, targets.forNutrient(Nutrient.SODIUM)!!)
             NutrientLine("Water", totals, targets.forNutrient(Nutrient.WATER)!!)
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Carbs ${formatNutrient(totals, Nutrient.CARBS)} g", style = MaterialTheme.typography.bodySmall)
-                Text("Fat ${formatNutrient(totals, Nutrient.FAT)} g", style = MaterialTheme.typography.bodySmall)
-                Text("Potassium ${formatNutrient(totals, Nutrient.POTASSIUM)} mg", style = MaterialTheme.typography.bodySmall)
+            var showGrid by rememberSaveable { mutableStateOf(false) }
+            TextButton(onClick = { showGrid = !showGrid }, contentPadding = PaddingValues(0.dp)) {
+                Text(if (showGrid) "Hide all nutrients ▴" else "All nutrients ▾")
             }
+            if (showGrid) NutrientGridView(NutrientGrid.cells(totals, targets))
             Spacer(Modifier.height(4.dp))
             if (muscleWarning) {
                 Text("Muscle mass is falling. See the Body tab.", style = MaterialTheme.typography.bodySmall, color = StatusColors.over)
@@ -327,5 +337,81 @@ private fun EntryLine(e: TimelineEntry, onEdit: () -> Unit, onDelete: () -> Unit
         e.row.ratingScore?.let { Liking.of(it) }?.let { Text(it.emoji, Modifier.padding(end = 8.dp)) }
         e.totals[Nutrient.ENERGY]?.let { Text("${it.roundToInt()} kcal", style = MaterialTheme.typography.bodyMedium) }
         TextButton(onClick = onDelete) { Text("✕") }
+    }
+}
+
+@Composable
+private fun NutrientGridView(cells: List<GridCell>) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        cells.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { GridCellView(it, Modifier.weight(1f)) }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Legend(StatusColors.ok, "on track")
+            Legend(MaterialTheme.colorScheme.primary, "under")
+            Legend(StatusColors.warn, "near limit")
+            Legend(StatusColors.over, "over")
+        }
+        Text(
+            "Vitamins and minerals use ICMR-NIN 2020 daily needs for men. Potassium is shown for information only. " +
+                "Many Claude estimates don't include micronutrients, so those totals can read low.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun GridCellView(c: GridCell, modifier: Modifier) {
+    val color = when (c.status) {
+        GridStatus.ON_TRACK -> StatusColors.ok
+        GridStatus.UNDER -> MaterialTheme.colorScheme.primary
+        GridStatus.NEAR_LIMIT -> StatusColors.warn
+        GridStatus.OVER -> StatusColors.over
+        GridStatus.INFO, GridStatus.NO_DATA -> MaterialTheme.colorScheme.outline
+    }
+    Column(
+        modifier
+            .background(color.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
+            .padding(8.dp),
+    ) {
+        Row {
+            Text(c.nutrient.label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            Text(
+                c.percent?.let { "${if (c.partial) "≈" else ""}$it%" } ?: "–",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = color,
+            )
+        }
+        val amount = c.amount?.let { formatAmount(it) } ?: "–"
+        Text(
+            "$amount / ${formatAmount(c.target)} ${c.nutrient.unit}${if (c.isLimit) " max" else ""}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LinearProgressIndicator(
+            progress = { ((c.percent ?: 0) / 100f).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            color = color,
+        )
+    }
+}
+
+private fun formatAmount(v: Double): String = when {
+    v >= 100 -> v.roundToInt().toString()
+    v >= 10 -> String.format(java.util.Locale.ROOT, "%.0f", v)
+    else -> String.format(java.util.Locale.ROOT, "%.1f", v)
+}
+
+@Composable
+private fun Legend(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).background(color, RoundedCornerShape(4.dp)))
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall)
     }
 }

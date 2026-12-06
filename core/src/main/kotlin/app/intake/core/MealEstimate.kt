@@ -36,6 +36,13 @@ data class EstimatedItem(
     }.toMap()
 
     fun totals(): NutrientTotals = NutrientTotals.forGrams(per100g(), grams)
+
+    /** The same food at another quantity: weight and nutrients scale with it. */
+    fun scaledTo(newQuantity: Double): EstimatedItem {
+        if (newQuantity <= 0 || newQuantity == quantity) return this
+        val f = newQuantity / quantity
+        return copy(quantity = newQuantity, grams = grams * f, nutrients = nutrients.mapValues { it.value * f })
+    }
 }
 
 object MealEstimateParser {

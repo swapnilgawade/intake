@@ -79,6 +79,17 @@ downloaded from developer.samsung.com, in `app/libs/`, and developer mode in Sam
   going over, boosts liked and recently eaten foods, and leaves out dislikes, condiments and
   anything the potassium guard blocks. Each suggestion has a one-line reason and a Log button.
 
+## Milestone 4: plate photos and the nutrient grid
+
+- **Photo of plate** or **From gallery** on the log screen, with an optional note. The photo is
+  shrunk to 1568 px, sent to Claude with the note only, and deleted from the app's cache.
+- Claude lists each item with a portion; untick anything wrong and fix amounts with − and +.
+  Entries are logged with the PHOTO input method and saved as your own foods.
+- **All nutrients** on Today: every tracked nutrient as a % of its daily target, coloured
+  under, on track, near limit or over. Micronutrients use ICMR-NIN 2020 RDAs for men; fat,
+  saturated fat and sugar limits are shares of the energy target. Potassium is information
+  only and never flagged low, because of telmisartan.
+
 ## Project layout
 
 | Module | What it holds |
