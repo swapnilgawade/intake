@@ -95,7 +95,7 @@ downloaded from developer.samsung.com, in `app/libs/`, and developer mode in Sam
 Command line: `./gradlew :core:test :app:assembleDebug`.
 Core tests only: `./gradlew -PcoreOnly :core:test`.
 
-Every push to `main` builds a debug APK in GitHub Actions (Actions tab, "intake-debug-apk").
+Every push to `main` builds a debug APK in GitHub Actions (Actions tab, artifact "intake-0.4.N", where N is the build number shown in Settings).
 
 ## Data and attribution
 
