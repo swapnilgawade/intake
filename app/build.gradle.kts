@@ -18,8 +18,10 @@ android {
         // The Fold7 runs Android 16; Health Connect and the Samsung Health Data SDK need 29+.
         minSdk = 30
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI sets GITHUB_RUN_NUMBER, so every APK from Actions has a higher version than the last.
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = build
+        versionName = "0.4.$build"
     }
 
     buildTypes {

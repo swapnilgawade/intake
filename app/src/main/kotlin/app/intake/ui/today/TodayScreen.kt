@@ -24,7 +24,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Button
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -144,18 +144,18 @@ fun TodayScreen(
             Row(Modifier.padding(padding).fillMaxSize()) {
                 Timeline(log, vm, onEditEntry, Modifier.weight(1f), header = { DayHeader(date, vm) })
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    Dashboard(log.totals, targets, bodySummary?.activeKcalToday.takeIf { date == LocalDate.now(LocalDay.DEFAULT_ZONE) }, bodySummary?.muscleLossWarning == true)
+                    Dashboard(log.totals, targets, onSuggest = { vm.suggest(targets) }, bodySummary?.activeKcalToday.takeIf { date == LocalDate.now(LocalDay.DEFAULT_ZONE) }, bodySummary?.muscleLossWarning == true)
                     Spacer(Modifier.height(12.dp))
-                    QuickAddRow(vm, targets)
+                    QuickAddRow(vm)
                     RepeatRow(repeatable, vm)
                 }
             }
         } else {
             Timeline(log, vm, onEditEntry, Modifier.padding(padding).fillMaxSize(), header = {
                 DayHeader(date, vm)
-                Dashboard(log.totals, targets, bodySummary?.activeKcalToday.takeIf { date == LocalDate.now(LocalDay.DEFAULT_ZONE) }, bodySummary?.muscleLossWarning == true)
+                Dashboard(log.totals, targets, onSuggest = { vm.suggest(targets) }, bodySummary?.activeKcalToday.takeIf { date == LocalDate.now(LocalDay.DEFAULT_ZONE) }, bodySummary?.muscleLossWarning == true)
                 Spacer(Modifier.height(8.dp))
-                QuickAddRow(vm, targets)
+                QuickAddRow(vm)
                 RepeatRow(repeatable, vm)
             })
         }
@@ -179,7 +179,7 @@ private fun DayHeader(date: LocalDate, vm: TodayViewModel) {
 }
 
 @Composable
-private fun Dashboard(totals: NutrientTotals, targets: DailyTargets, exerciseKcal: Double?, muscleWarning: Boolean) {
+private fun Dashboard(totals: NutrientTotals, targets: DailyTargets, onSuggest: () -> Unit, exerciseKcal: Double?, muscleWarning: Boolean) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             // Calories front and centre.
@@ -196,6 +196,9 @@ private fun Dashboard(totals: NutrientTotals, targets: DailyTargets, exerciseKca
             }
             Spacer(Modifier.height(8.dp))
             Bar((eaten / target).toFloat(), over = eaten > target)
+            Spacer(Modifier.height(8.dp))
+            // Near the top so it's visible without scrolling on the cover screen.
+            Button(onClick = onSuggest, modifier = Modifier.fillMaxWidth()) { Text("What should I eat?") }
             Spacer(Modifier.height(12.dp))
             NutrientLine("Protein", totals, targets.forNutrient(Nutrient.PROTEIN)!!)
             NutrientLine("Fibre", totals, targets.forNutrient(Nutrient.FIBRE)!!)
@@ -251,8 +254,7 @@ private fun Bar(progress: Float, over: Boolean, color: Color = MaterialTheme.col
 }
 
 @Composable
-private fun QuickAddRow(vm: TodayViewModel, targets: DailyTargets) {
-    OutlinedButton(onClick = { vm.suggest(targets) }, modifier = Modifier.fillMaxWidth()) { Text("What should I eat?") }
+private fun QuickAddRow(vm: TodayViewModel) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         QuickAdd.entries.forEach { q -> AssistChip(onClick = { vm.quickAdd(q) }, label = { Text("+ ${q.label}") }) }
     }
