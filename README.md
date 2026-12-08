@@ -90,6 +90,12 @@ downloaded from developer.samsung.com, in `app/libs/`, and developer mode in Sam
   saturated fat and sugar limits are shares of the energy target. Potassium is information
   only and never flagged low, because of telmisartan.
 
+## Milestone 4.1: past days
+
+- Tap the date on Today to jump to any past day. On a past day the log button reads
+  "Log for Yesterday" (or the date), and new entries, quick adds and suggestions go on that day.
+- Every entry's "When" row has **Date** and **Time**, so an entry can be moved to another day.
+
 ## Project layout
 
 | Module | What it holds |

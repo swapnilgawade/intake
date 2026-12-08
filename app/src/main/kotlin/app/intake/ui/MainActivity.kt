@@ -96,9 +96,12 @@ private fun IntakeAppUi() {
     var addingFood by rememberSaveable { mutableStateOf(false) }
     var editingEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
     var loggingItemId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // The day shown on Today when logging was opened, as ISO text so it survives recreation.
+    var logDate by rememberSaveable { mutableStateOf<String?>(null) }
+    val forDate = logDate?.let { java.time.LocalDate.parse(it) }
 
     loggingItemId?.let { id ->
-        AddFoodScreen(onDone = { loggingItemId = null }, preselectItemId = id)
+        AddFoodScreen(onDone = { loggingItemId = null }, preselectItemId = id, forDate = forDate)
         return
     }
 
@@ -108,7 +111,7 @@ private fun IntakeAppUi() {
     }
     if (addingFood) {
         BackHandler { addingFood = false }
-        AddFoodScreen(onDone = { addingFood = false })
+        AddFoodScreen(onDone = { addingFood = false }, forDate = forDate)
         return
     }
 
@@ -143,9 +146,9 @@ private fun IntakeAppUi() {
                     when (tab) {
                         Tab.TODAY -> TodayScreen(
                             twoPane = wide,
-                            onAddFood = { addingFood = true },
+                            onAddFood = { logDate = it.toString(); addingFood = true },
                             onEditEntry = { editingEntryId = it },
-                            onLogItem = { loggingItemId = it },
+                            onLogItem = { id, date -> logDate = date.toString(); loggingItemId = id },
                         )
                         Tab.MEDICINES -> MedicinesScreen()
                         Tab.BODY -> BodyScreen()

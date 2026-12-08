@@ -78,6 +78,9 @@ import app.intake.core.formatQuantity
 import app.intake.data.ItemEntity
 import app.intake.ui.formatNutrient
 import app.intake.ui.formatTime
+import app.intake.ui.formatDay
+import app.intake.ui.DateDialog
+import java.time.LocalDate
 import app.intake.ui.theme.StatusColors
 import java.time.Instant
 import java.time.LocalTime
@@ -89,6 +92,8 @@ fun AddFoodScreen(
     onDone: () -> Unit,
     editEntryId: Long? = null,
     preselectItemId: Long? = null,
+    /** The day to log on; null means today. */
+    forDate: LocalDate? = null,
     vm: AddFoodViewModel = viewModel(factory = AddFoodViewModel.Factory),
 ) {
     val query by vm.query.collectAsStateWithLifecycle()
@@ -112,7 +117,7 @@ fun AddFoodScreen(
     }
 
     if (preselectItemId != null) {
-        LaunchedEffect(preselectItemId) { vm.selectById(preselectItemId) }
+        LaunchedEffect(preselectItemId) { vm.setLogDate(forDate); vm.selectById(preselectItemId) }
         val d = draft
         BackHandler { vm.cancelDraft(); onDone() }
         if (d == null) {
@@ -137,6 +142,7 @@ fun AddFoodScreen(
         return
     }
 
+    LaunchedEffect(forDate) { vm.setLogDate(forDate) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var captureUri by rememberSaveable { mutableStateOf<Uri?>(null) }
@@ -169,7 +175,10 @@ fun AddFoodScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Log food or drink") },
+                title = {
+                    val today = LocalDate.now(LocalDay.DEFAULT_ZONE)
+                    Text(if (forDate == null || forDate == today) "Log food or drink" else "Log for ${formatDay(forDate)}")
+                },
                 navigationIcon = { TextButton(onClick = onDone) { Text("‹ Back") } },
             )
         },
@@ -247,6 +256,7 @@ private fun ResultRow(item: ItemEntity, onClick: () -> Unit) {
 private fun QuantitySheet(d: Draft, vm: AddFoodViewModel, onSaved: () -> Unit, onBack: () -> Unit) {
     var qtyText by remember(d.item.id) { mutableStateOf(formatQuantity(d.quantity)) }
     var pickingTime by remember { mutableStateOf(false) }
+    var pickingDate by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -294,9 +304,13 @@ private fun QuantitySheet(d: Draft, vm: AddFoodViewModel, onSaved: () -> Unit, o
 
             Text("When", style = MaterialTheme.typography.titleMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(formatTime(d.consumedAt), style = MaterialTheme.typography.bodyLarge)
+                Text("${formatDay(d.consumedAt)}, ${formatTime(d.consumedAt)}", style = MaterialTheme.typography.bodyLarge)
                 Spacer(Modifier.width(8.dp))
-                TextButton(onClick = { pickingTime = true }) { Text("Change") }
+                TextButton(onClick = { pickingDate = true }) { Text("Date") }
+                TextButton(onClick = { pickingTime = true }) { Text("Time") }
+            }
+            if (pickingDate) {
+                DateDialog(LocalDay.dateOf(d.consumedAt), onDismiss = { pickingDate = false }, onSet = { vm.setDate(it); pickingDate = false })
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MealSlot.entries.forEach { s ->
@@ -411,6 +425,7 @@ private fun EstimateCard(query: String, state: EstimateState, onClick: () -> Uni
 @Composable
 private fun EstimateReviewScreen(r: EstimateReview, vm: AddFoodViewModel, onSaved: () -> Unit) {
     var pickingTime by remember { mutableStateOf(false) }
+    var pickingDate by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -463,9 +478,13 @@ private fun EstimateReviewScreen(r: EstimateReview, vm: AddFoodViewModel, onSave
 
             Text("When", style = MaterialTheme.typography.titleMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(formatTime(r.consumedAt), style = MaterialTheme.typography.bodyLarge)
+                Text("${formatDay(r.consumedAt)}, ${formatTime(r.consumedAt)}", style = MaterialTheme.typography.bodyLarge)
                 Spacer(Modifier.width(8.dp))
-                TextButton(onClick = { pickingTime = true }) { Text("Change") }
+                TextButton(onClick = { pickingDate = true }) { Text("Date") }
+                TextButton(onClick = { pickingTime = true }) { Text("Time") }
+            }
+            if (pickingDate) {
+                DateDialog(LocalDay.dateOf(r.consumedAt), onDismiss = { pickingDate = false }, onSet = { vm.setReviewDate(it); pickingDate = false })
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MealSlot.entries.forEach { s ->

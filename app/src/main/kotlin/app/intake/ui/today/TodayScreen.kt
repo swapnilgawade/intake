@@ -66,6 +66,8 @@ import app.intake.data.TimelineEntry
 import app.intake.ui.formatNutrient
 import app.intake.ui.formatQty
 import app.intake.ui.formatTime
+import app.intake.ui.formatDay
+import app.intake.ui.DateDialog
 import app.intake.ui.theme.StatusColors
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -74,9 +76,9 @@ import kotlin.math.roundToInt
 @Composable
 fun TodayScreen(
     twoPane: Boolean,
-    onAddFood: () -> Unit,
+    onAddFood: (LocalDate) -> Unit,
     onEditEntry: (Long) -> Unit,
-    onLogItem: (Long) -> Unit,
+    onLogItem: (Long, LocalDate) -> Unit,
     vm: TodayViewModel = viewModel(factory = TodayViewModel.Factory)) {
     val day by vm.day.collectAsStateWithLifecycle()
     val date by vm.date.collectAsStateWithLifecycle()
@@ -99,7 +101,7 @@ fun TodayScreen(
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(s.candidate.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { vm.closeSuggestions(); onLogItem(s.candidate.itemId) }) { Text("Log") }
+                                TextButton(onClick = { vm.closeSuggestions(); onLogItem(s.candidate.itemId, date) }) { Text("Log") }
                             }
                             Text(s.reason, style = MaterialTheme.typography.bodySmall)
                         }
@@ -143,7 +145,11 @@ fun TodayScreen(
         // The outer scaffold in MainActivity already handles system bar insets.
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbar) },
-        floatingActionButton = { ExtendedFloatingActionButton(onClick = onAddFood) { Text("Log food or drink") } },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(onClick = { onAddFood(date) }) {
+                Text(if (date == LocalDate.now(LocalDay.DEFAULT_ZONE)) "Log food or drink" else "Log for ${formatDay(date)}")
+            }
+        },
     ) { padding ->
         val log = day
         if (log == null) {
@@ -179,11 +185,14 @@ private fun DayHeader(date: LocalDate, vm: TodayViewModel) {
     val today = LocalDate.now(LocalDay.DEFAULT_ZONE)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = { vm.shiftDay(-1) }) { Text("‹") }
+        var picking by remember { mutableStateOf(false) }
         Text(
-            if (date == today) "Today" else date.format(dayFormat),
+            (if (date == today) "Today" else date.format(dayFormat)) + " ▾",
             style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).clickable { picking = true },
         )
+        if (picking) DateDialog(date, onDismiss = { picking = false }, onSet = { vm.setDate(it); picking = false })
+        if (date != today) TextButton(onClick = { vm.setDate(today) }) { Text("Today") }
         if (date < today) TextButton(onClick = { vm.shiftDay(1) }) { Text("›") }
     }
 }

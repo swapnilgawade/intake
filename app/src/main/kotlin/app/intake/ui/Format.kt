@@ -21,3 +21,17 @@ fun formatNutrient(totals: NutrientTotals, n: Nutrient): String {
     val shown = if (v >= 10) v.roundToInt().toString() else formatQuantity((v * 10).roundToInt() / 10.0)
     return (if (totals.isPartial(n)) "≈" else "") + shown
 }
+
+private val dayLabelFormat = DateTimeFormatter.ofPattern("EEE, d MMM")
+
+/** "Today", "Yesterday" or "Mon, 7 Dec". */
+fun formatDay(date: java.time.LocalDate): String {
+    val today = java.time.LocalDate.now(LocalDay.DEFAULT_ZONE)
+    return when (date) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> date.format(dayLabelFormat)
+    }
+}
+
+fun formatDay(epochMillis: Long): String = formatDay(LocalDay.dateOf(epochMillis))

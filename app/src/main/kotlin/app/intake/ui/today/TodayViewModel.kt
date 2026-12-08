@@ -104,7 +104,12 @@ class TodayViewModel(private val repo: IntakeRepository, body: BodyRepository) :
     val warnings: StateFlow<List<String>> = _warnings.asStateFlow()
 
     fun shiftDay(days: Long) {
-        _date.value = _date.value.plusDays(days)
+        setDate(_date.value.plusDays(days))
+    }
+
+    fun setDate(date: LocalDate) {
+        val today = LocalDate.now(LocalDay.DEFAULT_ZONE)
+        _date.value = if (date.isAfter(today)) today else date
     }
 
     fun quickAdd(kind: QuickAdd) = viewModelScope.launch {
@@ -114,14 +119,17 @@ class TodayViewModel(private val repo: IntakeRepository, body: BodyRepository) :
             QuickAdd.COFFEE -> repo.findBySourceRef(DataSource.INDB.name, "ASC002")
         } ?: return@launch
         val p = repo.portions(item.id).first()
-        val now = System.currentTimeMillis()
+        // On a past day, log at the current clock time on that day.
+        val date = _date.value
+        val now = if (date == LocalDate.now(LocalDay.DEFAULT_ZONE)) System.currentTimeMillis()
+        else date.atTime(LocalTime.now(LocalDay.DEFAULT_ZONE)).atZone(LocalDay.DEFAULT_ZONE).toInstant().toEpochMilli()
         _warnings.value = repo.spacingWarnings(item.id, now)
         repo.log(
             itemId = item.id,
             quantity = 1.0,
             portion = Portion(p.unit, p.gramsPerUnit, p.label),
             consumedAt = now,
-            slot = MealSlot.forTime(LocalTime.now(LocalDay.DEFAULT_ZONE)),
+            slot = MealSlot.forTime(java.time.Instant.ofEpochMilli(now).atZone(LocalDay.DEFAULT_ZONE).toLocalTime()),
             method = InputMethod.QUICK_ADD,
         )
     }

@@ -20,6 +20,7 @@ import app.intake.data.InputMethod
 import app.intake.data.IntakeRepository
 import app.intake.data.ItemEntity
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -106,16 +107,16 @@ class AddFoodViewModel(private val repo: IntakeRepository, private val keys: Api
     fun select(item: ItemEntity) = viewModelScope.launch {
         val portions = repo.portions(item.id).map { Portion(it.unit, it.gramsPerUnit, it.label, it.userCalibrated) }
         if (portions.isEmpty()) return@launch
-        val now = System.currentTimeMillis()
+        val at = defaultAt()
         _draft.value = Draft(
             item = item,
             portions = portions,
             per100g = repo.nutrientsPer100g(item.id),
             portion = portions.first(),
             quantity = 1.0,
-            slot = MealSlot.forTime(LocalTime.now(LocalDay.DEFAULT_ZONE)),
-            consumedAt = now,
-            warnings = repo.spacingWarnings(item.id, now),
+            slot = MealSlot.forTime(timeOf(at)),
+            consumedAt = at,
+            warnings = repo.spacingWarnings(item.id, at),
         )
     }
 
@@ -155,6 +156,13 @@ class AddFoodViewModel(private val repo: IntakeRepository, private val keys: Api
         val d = _draft.value ?: return@launch
         val at = sameDayAt(d.consumedAt, time)
         _draft.value = d.copy(consumedAt = at, slot = MealSlot.forTime(time), warnings = repo.spacingWarnings(d.item.id, at))
+    }
+
+    /** Moves the entry to another day, keeping its time of day. */
+    fun setDate(date: LocalDate) = viewModelScope.launch {
+        val d = _draft.value ?: return@launch
+        val at = onDate(d.consumedAt, date)
+        _draft.value = d.copy(consumedAt = at, warnings = repo.spacingWarnings(d.item.id, at))
     }
 
     fun cancelDraft() {
@@ -215,14 +223,14 @@ class AddFoodViewModel(private val repo: IntakeRepository, private val keys: Api
             val estimate = withContext(Dispatchers.IO) {
                 ClaudeMealEstimator(key, keys.baseUrl).use(call)
             }
-            val now = System.currentTimeMillis()
+            val at = defaultAt()
             _review.value = EstimateReview(
                 text = label,
                 estimate = estimate,
                 selected = estimate.items.indices.toSet(),
-                slot = MealSlot.forTime(LocalTime.now(LocalDay.DEFAULT_ZONE)),
-                consumedAt = now,
-                warnings = repo.foodSpacingWarnings(now),
+                slot = MealSlot.forTime(timeOf(at)),
+                consumedAt = at,
+                warnings = repo.foodSpacingWarnings(at),
                 method = method,
             )
             _estimateState.value = EstimateState.Idle
@@ -256,6 +264,12 @@ class AddFoodViewModel(private val repo: IntakeRepository, private val keys: Api
         _review.value = r.copy(consumedAt = at, slot = MealSlot.forTime(time), warnings = repo.foodSpacingWarnings(at))
     }
 
+    fun setReviewDate(date: LocalDate) = viewModelScope.launch {
+        val r = _review.value ?: return@launch
+        val at = onDate(r.consumedAt, date)
+        _review.value = r.copy(consumedAt = at, warnings = repo.foodSpacingWarnings(at))
+    }
+
     fun cancelReview() {
         _review.value = null
     }
@@ -272,7 +286,27 @@ class AddFoodViewModel(private val repo: IntakeRepository, private val keys: Api
         _draft.value = null
         _review.value = null
         _estimateState.value = EstimateState.Idle
+        logDate = null
     }
+
+    /** The day new entries go on: the day shown on Today when logging was opened. */
+    private var logDate: LocalDate? = null
+
+    fun setLogDate(date: LocalDate?) {
+        logDate = date
+    }
+
+    /** Now for today; the current clock time on that day for a past day. */
+    private fun defaultAt(): Long {
+        val date = logDate ?: return System.currentTimeMillis()
+        if (date == LocalDate.now(LocalDay.DEFAULT_ZONE)) return System.currentTimeMillis()
+        return date.atTime(LocalTime.now(LocalDay.DEFAULT_ZONE)).atZone(LocalDay.DEFAULT_ZONE).toInstant().toEpochMilli()
+    }
+
+    private fun timeOf(millis: Long): LocalTime = Instant.ofEpochMilli(millis).atZone(LocalDay.DEFAULT_ZONE).toLocalTime()
+
+    private fun onDate(millis: Long, date: LocalDate): Long =
+        date.atTime(timeOf(millis)).atZone(LocalDay.DEFAULT_ZONE).toInstant().toEpochMilli()
 
     private fun sameDayAt(millis: Long, time: LocalTime): Long {
         val date = Instant.ofEpochMilli(millis).atZone(LocalDay.DEFAULT_ZONE).toLocalDate()
